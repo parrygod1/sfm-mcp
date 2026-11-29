@@ -1,0 +1,91 @@
+# Animation
+
+General keying utility backed by [`animate.py`](../tools/animate.py) (loaded
+and cached by the bridge; `refresh_script=True` bridge-side re-reads it after
+edits). All of the below was live-proven on 2026-11-29, including a full
+session rebuild after an SFM crash.
+
+## Tools
+
+| Tool | Purpose |
+|---|---|
+| `animate_rot` / `animate_pos` | Key a rotation/position animation over a frame range |
+| `animate_value` | Key a float/stereo value control (flexes) over time |
+| `key_rot` / `key_pos` / `key_value` | Single-frame variants |
+| `read_rot` / `read_pos` | Read the logged pose at a frame |
+
+`anchors` format (comma = values, semicolon = anchors):
+
+```
+animate_rot(name="bip_upperArm_R", anim_set="heavy",
+            anchors="0:0,0,0; 30:0,0,-40; 60:0,0,0; 90:0,0,-40; 120:0,0,0",
+            sparse=true)
+animate_pos(name="bip_head", anchors="0:0,0,0; 30:0,0,30; 60:0,0,0")
+animate_value(name="JawD", anchors="0:0; 15:0.6; 45:0.6; 60:0")
+```
+
+`ease`: `cosine` (default, smooth), `linear`, `hold` (stay at the previous
+anchor until the next). `relative=true` (default) composes the eased delta
+onto the pose the log already has at each frame; `relative=false` writes
+raw values. Each call produces **two Ctrl+Z entries** (keys, then
+bookmarks).
+
+`sparse=true` writes only the anchor keys — graph-editor style,
+hand-editable, interpolated by the log. Default (sparse=false) keys every
+frame in the range, which is needed when SFM's compression eats sparse
+shapes; final key counts vary (see Caveats).
+
+## The proven write recipe (do not skip steps)
+
+1. **Snapshot before writing.** Base poses for every frame to be keyed are
+   read before the first `SetKey` (compression rewrites logs mid-write).
+2. **Key via `log.SetKey(t, value)`** with
+   `t = DmeTime_t(5.0 + frame / fps)` — the shot's frame 0 sits at
+   `DmeTime_t(5.0)` (same constant the workshop TweenMachine / Reverse
+   Animation tools use). `channel.GetCurrentTime()` does NOT track the
+   playhead from script. All writes inside one `vs.CUndoScopeGuard`.
+3. **Add bookmarks in a SEPARATE undo transaction.** Keys and the
+   Graph Editor's keyframe markers (bookmarks) are separate data. After
+   keying: `log.AddBookmark(t, c)` for each component — 3 components for
+   quaternion/vector logs (`GetNumBookmarkComponents()`), 1 for floats.
+   Keys + bookmarks written in ONE transaction produced keys that never
+   showed in the Graph Editor; the two-transaction order displayed
+   correctly every time (verified on head, neck, and both arms).
+4. **Verify with `read_rot` / `read_pos`**, not key counts.
+
+Without step 3 the animation renders but the Graph Editor shows no
+keyframes — this cost a whole debugging session to isolate.
+
+## Caveats
+
+- **Log compression is nondeterministic across sessions.** The same
+  per-frame write kept all 61 keys in one session and culled to 6 anchors
+  in another. The shape is what matters: check `read_rot`/`read_pos` at
+  anchor frames, ignore `keys_after`.
+- **Rig-driven controls are fragile.** Controls driven by an IK rig get
+  their log re-baked from the rig's evaluated pose when edited (a delta-0
+  test flattened a 394-key arm log to 2 uniform keys twice). Bones can
+  also display the rig pipeline instead of raw log keys.
+- **Accumulated mutation damage is not repairable in place.** A log that
+  has been through many write/undo/compression cycles keeps drifting no
+  matter what is written back. The working fix was deleting the keyframes
+  manually (user, in the Graph Editor) and re-keying sparse on the clean
+  remainder — or reloading the session file for a virgin log.
+- **Forbidden APIs** (crash or silent corruption when called headlessly):
+  `log.GetKeyCurveType()` / `log.IsUsingCurveTypes()` (SFM crash,
+  `ifm.dll+0x507901`, near-null read — see
+  [crash-forensics](crash-forensics.md)), `log.InsertKey(t, v, 3)`
+  (wrote mismatched values), `log.GetKeyValue(int)` (index vs time arg
+  mismatch), `log.RemoveBookmark(t, c)` (silently no-ops).
+
+## Raw helper form
+
+```python
+execfile(r"D:\Work\programming\sfm-mcp\tools\animate.py")
+animate_rot("bip_upperArm_R", [(0, 0, 0, 0), (30, 0, 0, -40),
+                               (60, 0, 0, 0), (90, 0, 0, -40),
+                               (120, 0, 0, 0)], sparse=True)
+```
+
+Useful extras: `list_controls(anim_set, pattern)` for finding controls,
+`resolve(name, anim_set)` for raw access.

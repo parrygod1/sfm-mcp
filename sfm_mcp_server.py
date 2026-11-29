@@ -65,6 +65,9 @@ Workflow tips:
 - `move`/`rotate` key an existing channel's log so the change is durable and
   renders; value-only writes do not drive the render. Keep shadow-casting
   lights under 8.
+- For animation over time prefer `animate_rot` / `animate_pos` /
+  `animate_value` (key every frame in the range; snapshot-first). Rig-driven
+  controls (IK arms) re-bake their log on edit - have Ctrl+Z ready.
 - Selection-based engine queries can crash SFM (see
   docs/crash-forensics.md); prefer the element-tree tools.
 - Newly added elements do not refresh SFM's UI automatically; a manual
@@ -409,6 +412,91 @@ def remove_light(name: str) -> str:
 def list_lights() -> str:
     """List the children of the scene's Lights DAG."""
     return _call_str("list_lights")
+
+
+@mcp.tool()
+def animate_rot(name: str, anchors: str, ease: str = "cosine",
+                relative: bool = True, sparse: bool = False,
+                anim_set: str = "") -> str:
+    """Key a rotation animation on a transform control.
+
+    anchors: "frame:pitch,yaw,roll; ..." in degrees, e.g.
+    "0:0,0,0; 12:0,20,0; 24:0,-20,0; 60:0,0,0". Default keys every frame
+    in the range (survives SFM's log compression). sparse=True writes
+    only the anchor keys - graph-editor style, hand-editable.
+    ease: cosine|linear|hold. relative composes onto the existing pose.
+    """
+    return _call_str("animate_rot", name=name, anchors=anchors, ease=ease,
+                     relative=relative, sparse=sparse,
+                     anim_set=anim_set or None)
+
+
+@mcp.tool()
+def animate_pos(name: str, anchors: str, ease: str = "cosine",
+                relative: bool = True, sparse: bool = False,
+                anim_set: str = "") -> str:
+    """Key a position animation on a transform control.
+
+    anchors: "frame:dx,dy,dz; ..." e.g. "0:0,0,0; 30:0,0,30; 60:0,0,0".
+    Default keys every frame; sparse=True writes only anchor keys.
+    ease: cosine|linear|hold.
+    """
+    return _call_str("animate_pos", name=name, anchors=anchors, ease=ease,
+                     relative=relative, sparse=sparse,
+                     anim_set=anim_set or None)
+
+
+@mcp.tool()
+def animate_value(name: str, anchors: str, ease: str = "cosine",
+                  sparse: bool = False, anim_set: str = "") -> str:
+    """Key a float/stereo value control (flexes) over time.
+
+    anchors: "frame:value; ..." e.g. "0:0; 12:1; 24:0". Stereo controls
+    key both right and left channels. sparse=True writes only anchors.
+    """
+    return _call_str("animate_value", name=name, anchors=anchors,
+                     ease=ease, sparse=sparse, anim_set=anim_set or None)
+
+
+@mcp.tool()
+def key_rot(name: str, frame: int, pitch: float = 0.0, yaw: float = 0.0,
+            roll: float = 0.0, relative: bool = True,
+            anim_set: str = "") -> str:
+    """Single-frame rotation key on a transform control (degrees)."""
+    return _call_str("key_rot", name=name, frame=frame, pitch=pitch,
+                     yaw=yaw, roll=roll, relative=relative,
+                     anim_set=anim_set or None)
+
+
+@mcp.tool()
+def key_pos(name: str, frame: int, dx: float = 0.0, dy: float = 0.0,
+            dz: float = 0.0, relative: bool = True,
+            anim_set: str = "") -> str:
+    """Single-frame position key on a transform control."""
+    return _call_str("key_pos", name=name, frame=frame, dx=dx, dy=dy,
+                     dz=dz, relative=relative, anim_set=anim_set or None)
+
+
+@mcp.tool()
+def key_value(name: str, frame: int, value: float,
+              anim_set: str = "") -> str:
+    """Single-frame value/flex key (stereo aware)."""
+    return _call_str("key_value", name=name, frame=frame, value=value,
+                     anim_set=anim_set or None)
+
+
+@mcp.tool()
+def read_rot(name: str, frame: int, anim_set: str = "") -> str:
+    """Read the logged orientation at a frame as Euler degrees."""
+    return _call_str("read_rot", name=name, frame=frame,
+                     anim_set=anim_set or None)
+
+
+@mcp.tool()
+def read_pos(name: str, frame: int, anim_set: str = "") -> str:
+    """Read the logged position at a frame."""
+    return _call_str("read_pos", name=name, frame=frame,
+                     anim_set=anim_set or None)
 
 
 @mcp.tool()

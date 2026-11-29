@@ -784,7 +784,7 @@ def t_get_flex(name, anim_set=None):
 # ---------------------------------------------------------------------------
 # Generic light spawning (session-specific helper, loaded on demand)
 # ---------------------------------------------------------------------------
-LIGHT_SPAWN_SCRIPT = r"D:\Work\programming\sfm-mcp\light_spawn.py"
+LIGHT_SPAWN_SCRIPT = r"D:\Work\programming\sfm-mcp\tools\light_spawn.py"
 
 
 def _light_spawn_ns():
@@ -851,6 +851,131 @@ def t_list_lights():
     return _light_spawn_ns()["list_lights"]()
 
 
+# ---------------------------------------------------------------------------
+# Generic animation keying (session-specific helper, loaded on demand)
+# ---------------------------------------------------------------------------
+ANIMATE_SCRIPT = r"D:\Work\programming\sfm-mcp\tools\animate.py"
+
+
+def _animate_ns(refresh_script=False):
+    """Load animate.py once and cache its functions (like light spawn)."""
+    ns = getattr(__builtin__, "_SFM_MCP_ANIMATE_NS", None)
+    if ns is None or refresh_script:
+        ns = {"__name__": "sfm_mcp_animate"}
+        execfile(ANIMATE_SCRIPT, ns)
+        _bb_set("_SFM_MCP_ANIMATE_NS", ns)
+    return ns
+
+
+def _parse_anchors(text, per):
+    """'0:0,0,0; 12:0,20,0; 24:0,-20,0' -> [(0,0,0,0), (12,0,20,0), ...].
+
+    per = number of value components per anchor (3 rot/pos, 1 value).
+    """
+    if text is None or str(text).strip() == "":
+        raise ValueError("anchors required, e.g. '0:0,0,0; 12:0,20,0'")
+    out = []
+    for chunk in str(text).split(";"):
+        chunk = chunk.strip()
+        if not chunk:
+            continue
+        if ":" not in chunk:
+            raise ValueError("anchor needs frame:values, got %r" % chunk)
+        f_part, v_part = chunk.split(":", 1)
+        try:
+            frame = int(float(f_part.strip()))
+        except Exception:
+            raise ValueError("bad frame in anchor %r" % chunk)
+        try:
+            vals = [float(x) for x in
+                    v_part.replace(",", " ").split()]
+        except Exception:
+            raise ValueError("bad values in anchor %r" % chunk)
+        if len(vals) != per:
+            raise ValueError("anchor %r needs %d values, got %d"
+                             % (chunk, per, len(vals)))
+        out.append(tuple([frame] + vals))
+    if not out:
+        raise ValueError("no anchors parsed from %r" % text)
+    return out
+
+
+def _anim_kwargs(anim_set, refresh_script):
+    kw = {}
+    if anim_set:
+        kw["anim_set"] = str(anim_set)
+    return kw
+
+
+def t_animate_rot(name, anchors, ease="cosine", relative=True,
+                  anim_set=None, sparse=False, refresh_script=False):
+    """Key a rotation animation on a transform control."""
+    ns = _animate_ns(refresh_script)
+    return ns["animate_rot"](str(name),
+                             _parse_anchors(anchors, 3), ease=str(ease),
+                             relative=bool(relative),
+                             sparse=bool(sparse), **_anim_kwargs(
+                                 anim_set, refresh_script))
+
+
+def t_animate_pos(name, anchors, ease="cosine", relative=True,
+                  anim_set=None, sparse=False, refresh_script=False):
+    """Key a position animation on a transform control."""
+    ns = _animate_ns(refresh_script)
+    return ns["animate_pos"](str(name),
+                             _parse_anchors(anchors, 3), ease=str(ease),
+                             relative=bool(relative),
+                             sparse=bool(sparse), **_anim_kwargs(
+                                 anim_set, refresh_script))
+
+
+def t_animate_value(name, anchors, ease="cosine", anim_set=None,
+                    sparse=False, refresh_script=False):
+    """Key a float/stereo value control (flexes)."""
+    ns = _animate_ns(refresh_script)
+    return ns["animate_value"](str(name),
+                               _parse_anchors(anchors, 1), ease=str(ease),
+                               sparse=bool(sparse), **_anim_kwargs(
+                                   anim_set, refresh_script))
+
+
+def t_key_rot(name, frame, pitch=0.0, yaw=0.0, roll=0.0, relative=True,
+              anim_set=None, refresh_script=False):
+    """Single-frame rotation key on a transform control."""
+    ns = _animate_ns(refresh_script)
+    return ns["key_rot"](str(name), int(frame), float(pitch), float(yaw),
+                         float(roll), relative=bool(relative),
+                         **_anim_kwargs(anim_set, refresh_script))
+
+
+def t_key_pos(name, frame, dx=0.0, dy=0.0, dz=0.0, relative=True,
+              anim_set=None, refresh_script=False):
+    """Single-frame position key on a transform control."""
+    ns = _animate_ns(refresh_script)
+    return ns["key_pos"](str(name), int(frame), float(dx), float(dy),
+                         float(dz), relative=bool(relative),
+                         **_anim_kwargs(anim_set, refresh_script))
+
+
+def t_key_value(name, frame, value, anim_set=None, refresh_script=False):
+    """Single-frame value/flex key (stereo aware)."""
+    ns = _animate_ns(refresh_script)
+    return ns["key_value"](str(name), int(frame), float(value),
+                           **_anim_kwargs(anim_set, refresh_script))
+
+
+def t_read_rot(name, frame, anim_set=None):
+    """Read logged orientation at a frame as Euler degrees."""
+    return _animate_ns()["read_rot"](str(name), int(frame),
+                                     **_anim_kwargs(anim_set, False))
+
+
+def t_read_pos(name, frame, anim_set=None):
+    """Read logged position at a frame."""
+    return _animate_ns()["read_pos"](str(name), int(frame),
+                                     **_anim_kwargs(anim_set, False))
+
+
 TOOL_TABLE = {
     "ping": t_ping,
     "session_info": t_session_info,
@@ -871,6 +996,14 @@ TOOL_TABLE = {
     "spawn_light": t_spawn_light,
     "remove_light": t_remove_light,
     "list_lights": t_list_lights,
+    "animate_rot": t_animate_rot,
+    "animate_pos": t_animate_pos,
+    "animate_value": t_animate_value,
+    "key_rot": t_key_rot,
+    "key_pos": t_key_pos,
+    "key_value": t_key_value,
+    "read_rot": t_read_rot,
+    "read_pos": t_read_pos,
 }
 
 

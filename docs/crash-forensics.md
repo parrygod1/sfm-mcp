@@ -100,6 +100,21 @@ of the same class of bug.
   rig operators propagate — mirror the record flow instead of
   fighting it.
 
+## Crash #5 — 2026-11-29 17:32:09, log curve-info probe → access violation
+
+- **Trigger:** `log.GetKeyCurveType(i)` / `log.IsUsingCurveTypes()` on a
+  `DmeQuaternionLog` from the bridge's pump, during graph-editor keyframe
+  debugging.
+- **Dump:** `game\sfm_crash_20261129173209_1.mdmp` (`sfm_crash_` prefix —
+  a real access violation, not a Valve assert).
+- **Triage:** exception `0xc0000005` at `ifm.dll+0x507901`, near-null
+  read (AV target `0x0000005c`); EBP chain broken, stack scan shows only
+  module base frames.
+- **Lesson:** log curve-info internals are not safe to query headlessly.
+  Both calls are forbidden in `tools/animate.py` (see
+  [animation](animation.md)). Curve types must be managed through the
+  Graph Editor UI, not read via script.
+
 ## Working theory — call-context safety classes (revised after crash #4)
 
 | Class | Calls | Evidence |

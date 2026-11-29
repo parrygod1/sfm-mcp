@@ -23,7 +23,7 @@ sfm / sfmApp / sfmUtils / vs.*   (SFM's embedded API)
 - **Hot-reload.** The bridge keeps its server/timer state on
   `__builtin__`, so re-executing `sfm_bridge.py` stops the old server and
   starts a fresh one in place — no SFM restart. The light helper is loaded
-  on demand from `light_spawn.py` and cached; pass `refresh_script=True`
+  on demand from `tools/light_spawn.py` and cached; pass `refresh_script=True`
   (bridge-side) to re-read it after editing.
 
 ## File map
@@ -35,6 +35,7 @@ sfm / sfmApp / sfmUtils / vs.*   (SFM's embedded API)
 | `opencode.jsonc` | OpenCode | Project-local MCP registration |
 | `requirements.txt` | Python 3 | `mcp>=2` SDK dependency |
 | `light_spawn.py` | SFM Python 2.7 | Source of truth for the light-spawn recipe, loaded by the bridge |
+| `animate.py` | SFM Python 2.7 | Generic animation keying helper, loaded by the bridge |
 | `sfm_startup/bridge_autorun.py` | SFM Python 2.7 | Install asset: Autoinit Manager entry |
 | `sfm_startup/sfm_init_block.py.txt` | SFM Python 2.7 | Install asset: content for the `usermod` bootstrap block |
 | `launch_sfm.cmd` | Windows | Launch SFM with the default session auto-loaded |

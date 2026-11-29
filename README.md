@@ -61,6 +61,9 @@ list is built when the server process imports the module.
 | `get_transform` | Read local position/orientation attributes |
 | `move` / `rotate` | Key existing transform channels (undo-guarded) |
 | `set_flex` / `get_flex` | Key single and stereo face flex channels |
+| `animate_rot` / `animate_pos` / `animate_value` | Key eased animations over frame ranges |
+| `key_rot` / `key_pos` / `key_value` | Single-frame animation keys |
+| `read_rot` / `read_pos` | Read logged pose at a frame |
 | `set_head_time` / `refresh_frame` | Playhead and event pump |
 | `run_console_command` | Any game command / cvar |
 | `spawn_light` / `remove_light` / `list_lights` | Selectable lights under the scene's `Lights` DAG |
@@ -68,7 +71,8 @@ list is built when the server process imports the module.
 | `launch_sfm` | Launch SFM with a session auto-loaded (asks approval first) |
 | `execute_python` | Arbitrary Python 2.7 inside SFM (escape hatch) |
 
-See [docs/lighting.md](docs/lighting.md) for light usage and
+See [docs/lighting.md](docs/lighting.md) for light usage,
+[docs/animation.md](docs/animation.md) for animation keying, and
 [docs/api-notes.md](docs/api-notes.md) for the verified mutation paths.
 `tools/analyze_mdmp.py` triages SF crash dumps.
 

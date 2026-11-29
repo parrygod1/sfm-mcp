@@ -1,7 +1,7 @@
 # Lighting
 
 Lights are spawned by the `spawn_light` MCP tool, backed by
-[`light_spawn.py`](../light_spawn.py). That script is the single source of
+[`light_spawn.py`](../tools/light_spawn.py). That script is the single source of
 truth for the recipe; the bridge loads it on demand and caches the module,
 so edits take effect without reloading the bridge.
 
@@ -23,7 +23,7 @@ false; `texture` defaults to `effects/gobo_radial`.
 Raw helper form inside SFM's Python:
 
 ```python
-execfile(r"D:\Work\programming\sfm-mcp\light_spawn.py")
+execfile(r"D:\Work\programming\sfm-mcp\tools\light_spawn.py")
 spawn_light("my_light", color=(255, 0, 0, 255))
 remove_light("my_light")
 list_lights()
