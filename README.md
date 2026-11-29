@@ -92,11 +92,16 @@ list is built when the server process imports the module.
 | `set_head_time` / `refresh_frame` | Playhead and event pump |
 | `run_console_command` | Any game command / cvar |
 | `spawn_light` / `remove_light` / `list_lights` | Selectable lights under the scene's `Lights` DAG |
+| `spawn_camera` / `remove_camera` / `list_cameras` | Native-structure cameras with 9 controls and a channels clip |
+| `create_model` | Create any MDL from scratch with bones, bind pose, flexes and validated groups |
+| `spawn_model` / `remove_model` / `list_models` | Clone UI-created model templates with native bones/controls/clips |
 | `screenshot_window` | Windows GDI capture of the SFM window |
 | `launch_sfm` | Launch SFM with a session auto-loaded (asks approval first) |
 | `execute_python` | Arbitrary Python 2.7 inside SFM (escape hatch) |
 
 See [docs/lighting.md](docs/lighting.md) for light usage,
+[docs/cameras.md](docs/cameras.md) for camera spawning,
+[docs/models.md](docs/models.md) for model spawning,
 [docs/animation.md](docs/animation.md) for animation keying, and
 [docs/api-notes.md](docs/api-notes.md) for the verified mutation paths.
 `tools/analyze_mdmp.py` triages SF crash dumps.
@@ -123,6 +128,8 @@ See [docs/lighting.md](docs/lighting.md) for light usage,
 - [Architecture and file map](docs/architecture.md)
 - [SFM API notes and mutation paths](docs/api-notes.md)
 - [Lighting](docs/lighting.md)
+- [Cameras](docs/cameras.md)
+- [Models](docs/models.md)
 - [SFM autostart and session launch](docs/sfm-autostart.md)
 - [Screenshots](docs/screenshots.md)
 - [Crash forensics](docs/crash-forensics.md)

@@ -36,6 +36,9 @@ sfm / sfmApp / sfmUtils / vs.*   (SFM's embedded API)
 | `config.py` | Python 3 + docs | Per-machine paths (gitignored; see `config.example.py`) |
 | `requirements.txt` | Python 3 | `mcp>=2` SDK dependency |
 | `light_spawn.py` | SFM Python 2.7 | Source of truth for the light-spawn recipe, loaded by the bridge |
+| `camera_spawn.py` | SFM Python 2.7 | Native-structure camera spawning (requires native track infrastructure) |
+| `model_spawn.py` | SFM Python 2.7 | Generic MDL creation + native model-template cloning |
+| `animation_groups.py` | SFM Python 2.7 | Parse/validate/apply SFM's user-editable animation-group template |
 | `animate.py` | SFM Python 2.7 | Generic animation keying helper, loaded by the bridge |
 | `sfm_startup/bridge_autorun.py` | SFM Python 2.7 | Install asset: Autoinit Manager entry |
 | `sfm_startup/sfm_init_block.py.txt` | SFM Python 2.7 | Install asset: content for the `usermod` bootstrap block |

@@ -1,0 +1,93 @@
+# Models
+
+Generic MDL creation and native template cloning, backed by
+[`model_spawn.py`](../tools/model_spawn.py) and
+[`animation_groups.py`](../tools/animation_groups.py).
+
+## Tools
+
+| Tool | Purpose |
+|---|---|
+| `create_model` | Create any MDL from scratch — bones, bind pose, controls, clip, flexes, groups |
+| `spawn_model` | Clone an existing UI-created model template |
+| `remove_model` | Remove a model wrapper, anim set and clip |
+| `list_models` | List scene models, MDLs, parents and bone counts |
+
+## Generic creation (preferred)
+
+```
+create_model(name="spy2",
+             model_path="models/player/spy.mdl",
+             fullpath="D:/.../tf/models/player/spy.mdl",
+             position="0,0,0",
+             yaw="-180")
+```
+
+No per-model template and no `sfm.CreateModel` / `sfm.CreateAnimationSet`
+calls. The tool reproduces SFM's native factory in data-model steps:
+
+1. Create `DmeGameModel` with `modelName` / `fullpath`
+2. `GetModelHandle()` → `g_pMDLCache.GetStudioHdr()`
+3. `AddBones(studiohdr, 0, numbones)` builds the full parented DAG hierarchy
+4. Apply `GetBoneDefaultPosition/Orientation` to every bone
+5. Apply SFM's fixed Source→SFM root correction quaternion
+   `(-0.5,-0.5,-0.5,-0.5)` to bone 0 (Y-up MDL → Z-up SFM)
+6. Build `rootTransform` + one transform control per bone, with
+   vector3/quaternion channels in a native `DmeChannelsClip`
+7. Enumerate `studiohdr.numflexcontrollers` and call
+   `AddGlobalFlexController(name, index)` for each
+8. Build float flex controls, stereo `CloseLid`, `localViewTargetFactor`,
+   `eyes_convergence` rescale, and `viewTarget`; bind `model.viewTargetDag`
+9. Validate and apply SFM's current animation-group template
+
+Player models default to yaw −180; other models default to yaw 0. Wrapper
+DAG stays identity and carries world placement. Root motion targets the
+wrapper (stable for procedural skeletons).
+
+### Group-template validation
+
+The group template is **not assumed to fit every model**. The tool reads
+`platform\cfg\sfm_defaultanimationgroups.txt` on every call, so user edits
+are respected, then checks exact control-name coverage:
+
+- `group_mode="auto"` (default): apply the template when coverage ≥
+  `min_coverage` (default 0.5); otherwise fall back to one `all` group
+- `group_mode="template"`: force exact matches + `Unknown`
+- `group_mode="all"`: always flat
+
+The result includes coverage and unmatched-control count. Workshop models
+with custom names won't be forced into Valve's default groups.
+
+## Requirements and safety
+
+- Requires an existing native `channelTrackGroup` / `animSetEditorChannels`
+  track (created by any UI-spawned model/camera)
+- Never creates that shared infrastructure manually — a previous attempt
+  corrupted selection/evaluation session-wide
+- Never calls UI-context factories
+- All writes are inside one `vs.CUndoScopeGuard`
+- No visibility writes; SFM may need one manual visibility toggle to notice
+  the new model
+
+## Template cloning (fallback)
+
+```
+spawn_model(template="axis_helper1", name="axis_helper2",
+            offset="40,0,0")
+```
+
+Copies wrapper DAG + model/bones + anim set + clip, then rewires every
+transform control to the **clip's** channels and retargets them to the
+copied transforms. Optional `model_path` / `fullpath` change the MDL; only
+use models with compatible bone hierarchies.
+
+## Raw helper form
+
+```python
+execfile(r"<MCP_HOME>\tools\model_spawn.py")
+create_model_from_mdl("spy2", "models/player/spy.mdl",
+                      fullpath=r"D:/.../tf/models/player/spy.mdl",
+                      position=(0, 0, 0), yaw=-180)
+list_models()
+remove_model("spy2")
+```

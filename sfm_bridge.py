@@ -881,6 +881,101 @@ def t_list_lights():
 
 
 # ---------------------------------------------------------------------------
+# Native-structure camera spawning (session-specific helper)
+# ---------------------------------------------------------------------------
+CAMERA_SPAWN_SCRIPT = os.path.join(MCP_HOME, "tools", "camera_spawn.py")
+
+
+def _camera_spawn_ns(refresh_script=False):
+    ns = getattr(__builtin__, "_SFM_MCP_CAMERA_SPAWN_NS", None)
+    if ns is None or refresh_script:
+        ns = {"__name__": "sfm_mcp_camera_spawn"}
+        execfile(CAMERA_SPAWN_SCRIPT, ns)
+        _bb_set("_SFM_MCP_CAMERA_SPAWN_NS", ns)
+    return ns
+
+
+def t_spawn_camera(name, position="40,-180,100", target="0,0,0",
+                   fov=30.0, make_active=True, refresh_script=False):
+    """Spawn a native-structure camera from scratch (no cloning).
+
+    Requires native channelTrackGroup / animSetEditorChannels to exist;
+    refuses to hand-build shared track infrastructure in an empty session.
+    """
+    ns = _camera_spawn_ns(refresh_script)
+    pos = _parse_numbers(position, default=(40.0, -180.0, 100.0), count=3)
+    tgt = _parse_numbers(target, default=(0.0, 0.0, 0.0), count=3)
+    return ns["spawn_camera"](str(name), position=pos, target=tgt,
+                              fov=float(fov), make_active=bool(make_active))
+
+
+def t_remove_camera(name):
+    """Remove a spawned camera, its anim set and its channels clip."""
+    return _camera_spawn_ns()["remove_camera"](str(name))
+
+
+def t_list_cameras():
+    """List DmeCamera elements in the scene and the active camera."""
+    return _camera_spawn_ns()["list_cameras"]()
+
+
+# ---------------------------------------------------------------------------
+# Native model spawning (clone a UI-created template, no factory calls)
+# ---------------------------------------------------------------------------
+MODEL_SPAWN_SCRIPT = os.path.join(MCP_HOME, "tools", "model_spawn.py")
+
+
+def _model_spawn_ns(refresh_script=False):
+    ns = getattr(__builtin__, "_SFM_MCP_MODEL_SPAWN_NS", None)
+    if ns is None or refresh_script:
+        ns = {"__name__": "sfm_mcp_model_spawn",
+              "__file__": MODEL_SPAWN_SCRIPT}
+        execfile(MODEL_SPAWN_SCRIPT, ns)
+        _bb_set("_SFM_MCP_MODEL_SPAWN_NS", ns)
+    return ns
+
+
+def t_spawn_model(template, name, offset="0,0,0", model_path="",
+                  fullpath="", refresh_script=False):
+    """Clone a UI-created model template into a new native model."""
+    ns = _model_spawn_ns(refresh_script)
+    off = _parse_numbers(offset, default=(0.0, 0.0, 0.0), count=3)
+    kw = {}
+    if model_path:
+        kw["model_path"] = str(model_path)
+    if fullpath:
+        kw["fullpath"] = str(fullpath)
+    return ns["spawn_model_from_template"](str(template), str(name),
+                                           offset=off, **kw)
+
+
+def t_create_model(name, model_path, fullpath="", position="0,0,0",
+                   yaw=None, group_mode="auto", min_coverage=0.5,
+                   refresh_script=False):
+    """Create any MDL generically (bones, bind pose, flexes, groups)."""
+    ns = _model_spawn_ns(refresh_script)
+    pos = _parse_numbers(position, default=(0.0, 0.0, 0.0), count=3)
+    kw = {"group_mode": str(group_mode),
+          "min_coverage": float(min_coverage)}
+    if fullpath:
+        kw["fullpath"] = str(fullpath)
+    if yaw is not None and str(yaw).strip() != "":
+        kw["yaw"] = float(yaw)
+    return ns["create_model_from_mdl"](str(name), str(model_path),
+                                       position=pos, **kw)
+
+
+def t_remove_model(name):
+    """Remove a cloned model wrapper, anim set and channels clip."""
+    return _model_spawn_ns()["remove_model"](str(name))
+
+
+def t_list_models():
+    """List DmeGameModel elements in the scene."""
+    return _model_spawn_ns()["list_models"]()
+
+
+# ---------------------------------------------------------------------------
 # Generic animation keying (session-specific helper, loaded on demand)
 # ---------------------------------------------------------------------------
 ANIMATE_SCRIPT = os.path.join(MCP_HOME, "tools", "animate.py")
@@ -1064,6 +1159,13 @@ TOOL_TABLE = {
     "spawn_light": t_spawn_light,
     "remove_light": t_remove_light,
     "list_lights": t_list_lights,
+    "spawn_camera": t_spawn_camera,
+    "remove_camera": t_remove_camera,
+    "list_cameras": t_list_cameras,
+    "spawn_model": t_spawn_model,
+    "create_model": t_create_model,
+    "remove_model": t_remove_model,
+    "list_models": t_list_models,
     "animate_rot": t_animate_rot,
     "animate_pos": t_animate_pos,
     "animate_value": t_animate_value,

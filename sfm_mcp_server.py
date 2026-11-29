@@ -84,6 +84,19 @@ Workflow tips:
   the scene's Lights DAG. `spawn_light` creates a selectable light with a
   fresh animation set; SFM's UI still needs a manual visibility toggle to
   notice newly added lights.
+- `spawn_camera` / `remove_camera` / `list_cameras` manage native-structure
+  cameras (9 controls, 8 rescale operators, 18-channel clip). `spawn_camera`
+  never clones and never hand-builds channelTrackGroup: in a truly empty
+  session, create any model/camera once through SFM's UI first.
+- `create_model` creates any MDL generically (bones, bind pose, transform
+  controls, clip, flex controls, player eye/view target). No per-model
+  template and no sfm.CreateModel/CreateAnimationSet calls. Group template
+  coverage is validated; low-coverage models fall back to one `all` group.
+- `spawn_model` / `remove_model` / `list_models` clone a UI-created model
+  template (wrapper DAG + model/bones + anim set + clip), then rewire the
+  copied controls to the CLIP channels. Optional model_path changes the MDL;
+  use only models with compatible bone hierarchies. Never calls
+  sfm.CreateModel / sfm.CreateAnimationSet (UI-context-only).
 - `run_console_command` executes game console commands (cvars etc.).
 - Coordinates are Source engine units; rotations are degrees.
 - `move`/`rotate` key an existing channel's log so the change is durable and
@@ -443,6 +456,82 @@ def remove_light(name: str) -> str:
 def list_lights() -> str:
     """List the children of the scene's Lights DAG."""
     return _call_str("list_lights")
+
+
+@mcp.tool()
+def spawn_camera(name: str, position: str = "40,-180,100",
+                 target: str = "0,0,0", fov: float = 30.0,
+                 make_active: bool = True) -> str:
+    """Spawn a native-structure camera from scratch (no cloning).
+
+    Creates DmeCamera + 9-control anim set + 8 rescale operators + native
+    18-channel clip under Cameras. position/target are comma-separated XYZ;
+    the camera is aimed level (roll 0). Requires an existing native
+    channelTrackGroup - in a truly empty session, create any model/camera
+    once through SFM's UI first. The tool refuses to hand-build shared
+    track infrastructure (that corrupted a previous session).
+    """
+    return _call_str("spawn_camera", name=name, position=position,
+                     target=target, fov=fov, make_active=make_active)
+
+
+@mcp.tool()
+def remove_camera(name: str) -> str:
+    """Remove a spawned camera, its animation set and channels clip."""
+    return _call_str("remove_camera", name=name)
+
+
+@mcp.tool()
+def list_cameras() -> str:
+    """List DmeCamera elements in the scene and the active camera."""
+    return _call_str("list_cameras")
+
+
+@mcp.tool()
+def spawn_model(template: str, name: str, offset: str = "0,0,0",
+                model_path: str = "", fullpath: str = "") -> str:
+    """Clone a UI-created model template into a new native model.
+
+    template is an existing anim-set name (e.g. 'axis_helper1'). Copies the
+    wrapper DAG + DmeGameModel/bones + anim set + channels clip, then rewires
+    each transform control to the CLIP's channels and the copied transforms.
+    offset is comma-separated XYZ added to rootTransform. Optional
+    model_path/fullpath change the cloned MDL (use only compatible models).
+    Requires native channelTrackGroup; never hand-builds it.
+    """
+    return _call_str("spawn_model", template=template, name=name,
+                     offset=offset, model_path=model_path,
+                     fullpath=fullpath)
+
+
+@mcp.tool()
+def create_model(name: str, model_path: str, fullpath: str = "",
+                 position: str = "0,0,0", yaw: str = "",
+                 group_mode: str = "auto", min_coverage: float = 0.5) -> str:
+    """Create any MDL generically - no template and no UI factory calls.
+
+    Builds DmeGameModel + full bone hierarchy + bind pose + root/bone
+    controls + channels clip + MDL flex controls + player eye/view target.
+    Player models default to yaw -180; other models default to yaw 0.
+    group_mode: auto (validate template coverage, fallback to all),
+    template (force exact matches + Unknown), or all. Requires an existing
+    native channelTrackGroup; never hand-builds shared track infrastructure.
+    """
+    return _call_str("create_model", name=name, model_path=model_path,
+                     fullpath=fullpath, position=position, yaw=yaw,
+                     group_mode=group_mode, min_coverage=min_coverage)
+
+
+@mcp.tool()
+def remove_model(name: str) -> str:
+    """Remove a cloned model wrapper, animation set and channels clip."""
+    return _call_str("remove_model", name=name)
+
+
+@mcp.tool()
+def list_models() -> str:
+    """List DmeGameModel elements in the scene."""
+    return _call_str("list_models")
 
 
 @mcp.tool()
