@@ -10,13 +10,13 @@ Proven recipe (2026-11-29):
   * create a DmeProjectedLight with explicit attributes
   * create a genuinely new DmeAnimationSet with an `light` AT_ELEMENT
     attribute and a transform control backed by vector/quaternion logs
-  * NO visible writes, no toggles, no refresh hacks
-  * NOTE: the Animation Set Editor / viewport still need a manual
-    visibility toggle to notice newly added elements.
+  * NO raw visible writes; the native editor eye-icon role is toggled
+    off/on programmatically after creation to refresh the renderer.
 
 Every mutation is inside a vs.CUndoScopeGuard.
 """
 import math
+import os
 
 import sfmApp
 import vs
@@ -25,6 +25,9 @@ try:
     import sfmUtils
 except Exception:
     sfmUtils = None
+
+_bootstrap_path = os.path.join(os.path.dirname(__file__), "native_bootstrap.py")
+execfile(_bootstrap_path, globals())
 
 LIGHTS_DAG = "Lights"
 DEFAULT_TARGET = (148.0, 344.0, 196.0)
@@ -175,6 +178,7 @@ def spawn_light(name, color=(255, 0, 0, 255), position=None,
         light.transform.GetAttribute("position").SetValue(pos)
         light.transform.GetAttribute("orientation").SetValue(rot)
         aset = _make_anim_set(s, light, name, pos, rot)
+        refresh_report = refresh_native_element_visibility(name)
     finally:
         del guard
 
@@ -185,6 +189,7 @@ def spawn_light(name, color=(255, 0, 0, 255), position=None,
         "visible": str(light.visible),
         "anim_set": aset.GetName(),
         "controls": len(aset.controls),
+        "ui_refresh": refresh_report,
     }
 
 

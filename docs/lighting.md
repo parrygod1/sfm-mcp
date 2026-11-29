@@ -44,15 +44,15 @@ one `vs.CUndoScopeGuard`:
 5. Add a `DmeTransformControl` with `DmeVector3Log` / `DmeQuaternionLog`
    channels onto the light transform.
 
-No `visible` writes, toggles or refresh hacks are performed.
+No raw `visible` writes are performed. After creation the native Animation
+Set Editor eye-icon `CheckStateRole` is toggled off/on programmatically; this
+is the renderer notification that `ProcessEvents`, `MarkDirty` and playhead
+stepping do not provide.
 
 ## Caveats
 
-- **No automatic refresh.** Newly added lights and anim sets are correct in
-  the data model but the Animation Set Editor and viewport do not notice
-  them. `sfmApp.ProcessEvents()`, `MarkDirty()`, `OnAttributeChanged`,
-  playhead stepping and a viewport resize pulse were all tried without
-  success. A manual visibility toggle or viewport move is still required.
+- **Automatic refresh:** the eye-icon toggle leaves the light visible and
+  requires no mouse input or manual viewport action.
 - **Shadow budget.** The viewport warns "Too many shadowed lights (36 > 8)".
   Keep at most 8 shadow-casting lights in this scene; the multi-light
   performance study is paused because FPS readings are noisy past that.

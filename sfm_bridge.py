@@ -825,7 +825,8 @@ def _light_spawn_ns():
     """
     ns = getattr(__builtin__, "_SFM_MCP_LIGHT_SPAWN_NS", None)
     if ns is None:
-        ns = {"__name__": "sfm_mcp_light_spawn"}
+        ns = {"__name__": "sfm_mcp_light_spawn",
+              "__file__": LIGHT_SPAWN_SCRIPT}
         execfile(LIGHT_SPAWN_SCRIPT, ns)
         _bb_set("_SFM_MCP_LIGHT_SPAWN_NS", ns)
     return ns
@@ -889,7 +890,8 @@ CAMERA_SPAWN_SCRIPT = os.path.join(MCP_HOME, "tools", "camera_spawn.py")
 def _camera_spawn_ns(refresh_script=False):
     ns = getattr(__builtin__, "_SFM_MCP_CAMERA_SPAWN_NS", None)
     if ns is None or refresh_script:
-        ns = {"__name__": "sfm_mcp_camera_spawn"}
+        ns = {"__name__": "sfm_mcp_camera_spawn",
+              "__file__": CAMERA_SPAWN_SCRIPT}
         execfile(CAMERA_SPAWN_SCRIPT, ns)
         _bb_set("_SFM_MCP_CAMERA_SPAWN_NS", ns)
     return ns
@@ -1196,11 +1198,32 @@ def _execute(payload):
     try:
         return {"ok": True, "data": to_jsonable(fn(**args))}
     except Exception as e:
-        return {
+        response = {
             "ok": False,
             "error": "%s: %s" % (type(e).__name__, e),
             "traceback": traceback.format_exc(),
         }
+        code = getattr(e, "code", None)
+        data = getattr(e, "data", None)
+        if code:
+            response["error_code"] = code
+        if data is not None:
+            response["data"] = data
+        return response
+
+
+def _retry_deferred(payload, response_q, attempt):
+    """Retry an operation after its queued native bootstrap has run."""
+    try:
+        response = _execute(payload)
+    except Exception:
+        response = {"ok": False, "error": traceback.format_exc()}
+    if (response.get("error_code") == "native_track_bootstrap_queued" and
+            attempt < 3):
+        QtCore.QTimer.singleShot(
+            500, lambda: _retry_deferred(payload, response_q, attempt + 1))
+        return
+    response_q.put(response)
 
 
 def _pump():
@@ -1210,7 +1233,14 @@ def _pump():
         except Queue.Empty:
             return
         try:
-            response_q.put(_execute(payload))
+            response = _execute(payload)
+            if response.get("error_code") == "native_track_bootstrap_queued":
+                # Return from the pump before the native QAction runs.  A
+                # later timer retries the original request on the main thread.
+                QtCore.QTimer.singleShot(
+                    500, lambda: _retry_deferred(payload, response_q, 1))
+            else:
+                response_q.put(response)
         except Exception:
             # never let one bad response kill the pump
             traceback.print_exc()

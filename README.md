@@ -112,9 +112,11 @@ See [docs/lighting.md](docs/lighting.md) for light usage,
   process even though a failing bridge call is caught.
 - **All mutations are undo-guarded** (`vs.CUndoScopeGuard`); one tool call
   is one Ctrl+Z entry. Unguarded DME writes assert SFM's undo system.
-- **No automatic UI refresh.** Elements added from the bridge (lights, anim
-  sets) are correct in the data model but need a manual visibility toggle
-  or viewport move before the Animation Set Editor / viewport notice them.
+- **Native refresh for spawned elements.** Models, cameras and lights toggle
+  their Animation Set Editor eye-icon role off/on programmatically after
+  creation, so the viewport notices them without a manual click or mouse.
+  `ui_refresh.queued: true` means the editor row appeared asynchronously and
+  a one-shot Qt timer will finish the same native refresh.
 - **Headless command layer is limited.** Name-based `sfm.Move` / `Rotate` /
   `SelectDag` no-op without a UI context; editor-mode switches such as
   `SetTimelineMode` are unsafe from the bridge.

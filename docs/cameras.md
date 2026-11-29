@@ -38,20 +38,17 @@ yaw + pitch and **roll 0** (no tilted minimal-arc quaternion). FOV range is
 - A `DmeChannelsClip` with **18 channels** on the existing native
   `animSetEditorChannels` track, time range −5…65 seconds
 
-Everything is created inside one `vs.CUndoScopeGuard`. No cloning, no
-visibility writes, no UI-menu dispatch.
+Everything is created inside one `vs.CUndoScopeGuard`. No cloning, no raw
+visibility writes, no mouse input or DAG-menu dispatch. The native editor
+eye-icon role is toggled off/on afterward to refresh the renderer.
 
-## Empty-session requirement (important)
+## Empty sessions
 
-`spawn_camera` **requires** the shot's native `channelTrackGroup` and
-`animSetEditorChannels` track to already exist. SFM's UI-context factory
-(`sfm.CreateAnimationSet` / `sfmUtils.CreateModelAnimationSet`) initializes
-those plus internal links to the shot's film track and Animation Set
-Editor selection context. The bridge cannot call that factory safely.
-
-In a truly empty session, create **any model or camera once through SFM's
-UI**, then use `spawn_camera` as much as you like. The tool detects the
-missing infrastructure and refuses with that instruction.
+`spawn_camera` uses the shot's native `channelTrackGroup` and
+`animSetEditorChannels` track. If they are missing, it queues SFM's native
+**Create Animation Set for New Light** action once; the bridge returns from
+its pump, lets that action initialize the shared infrastructure, then retries
+the camera creation automatically.
 
 Do not hand-create `channelTrackGroup` from the bridge: a previous attempt
 matched the visible attributes but missed hidden initialization and broke

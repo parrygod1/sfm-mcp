@@ -71,6 +71,19 @@ Consequences in the tools:
 - `sfmUtils.CreateChannel` produces only `DmeFloatLog`; transform channels
   need manual `DmeVector3Log` / `DmeQuaternionLog` elements.
 
+## Native scene refresh
+
+- `sfmApp.ProcessEvents()`, `MarkDirty()`, `MarkForNotification()`,
+  `OnAttributeChanged()`, playhead stepping and viewport camera toggles do
+  **not** publish a script-created model to SFM's engine scene.
+- The Animation Set Editor tree's column 2 exposes the eye icon as
+  `CheckStateRole` with tooltip `Toggle Visibility`. Calling
+  `model.setData(index, Qt.Unchecked/Checked, Qt.CheckStateRole)` off/on is
+  the native renderer notification and requires no mouse input.
+- Tree rows can be nested (lights under `Lights`, cameras under `Cameras`).
+  The header view's item model exposes the hierarchy; new rows may appear one
+  event-loop turn later, so refresh helpers queue a one-shot retry.
+
 ## Crashes
 
 `SetTimelineMode` from the bridge and raw selection-based engine queries

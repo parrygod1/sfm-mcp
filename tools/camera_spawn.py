@@ -20,16 +20,17 @@ Proven from-scratch recipe (2026-11-29, live-verified in testasdf1):
     time range -5..65 seconds, channels in native order
 
 SAFETY: this tool NEVER creates channelTrackGroup / animSetEditorChannels.
-Those are initialized by SFM's UI-context factory and carry internal state
-we cannot safely reproduce. If they are missing (truly empty session),
-spawn_camera refuses with a clear message: create any model/camera once in
-the UI first. Hand-building that shared track structure corrupted every
-animation set in a previous session.
+Those are initialized by SFM's native new-light action and carry internal
+state we cannot safely reproduce. If they are missing (truly empty session),
+the helper queues that native action and the bridge retries automatically.
+Hand-building that shared track structure corrupted every animation set in a
+previous session.
 
 Every mutation is inside one vs.CUndoScopeGuard.
 """
 
 import math
+import os
 
 import sfmApp
 import vs
@@ -39,6 +40,9 @@ try:
     import sfmUtils
 except Exception:
     sfmUtils = None
+
+_bootstrap_path = os.path.join(os.path.dirname(__file__), "native_bootstrap.py")
+execfile(_bootstrap_path, globals())
 
 
 # prop, current slider value, default slider value, real lo, real hi
@@ -99,15 +103,12 @@ def _native_track(s):
     """Return the existing native animSetEditorChannels track or raise."""
     tg = s.FindTrackGroup("channelTrackGroup")
     if tg is None:
-        raise RuntimeError(
-            "empty session: no native channelTrackGroup. Create any model "
-            "or camera once through SFM's UI, then retry - this tool will "
-            "not hand-build shared track infrastructure")
+        info = queue_native_track_bootstrap(s)
+        raise NativeTrackBootstrapRequired(info)
     track = tg.FindTrack("animSetEditorChannels")
     if track is None:
-        raise RuntimeError(
-            "no native animSetEditorChannels track - create any model or "
-            "camera once through SFM's UI, then retry")
+        info = queue_native_track_bootstrap(s)
+        raise NativeTrackBootstrapRequired(info)
     return track
 
 
@@ -167,6 +168,8 @@ def spawn_camera(name, position=(40.0, -180.0, 100.0),
 
         aset = vs.CreateElement("DmeAnimationSet", name, s.GetFileId())
         s.animationSets.AddToTail(aset)
+        # Materialize the new editor-tree row before the final eye refresh.
+        sfmApp.ProcessEvents()
         aset.AddAttribute("camera", vs.AT_ELEMENT)
         aset.SetValue("camera", cam)
 
@@ -262,6 +265,7 @@ def spawn_camera(name, position=(40.0, -180.0, 100.0),
 
         if make_active:
             s.SetValue("camera", cam)
+        refresh_report = refresh_native_element_visibility(name)
     finally:
         del guard
 
@@ -272,7 +276,8 @@ def spawn_camera(name, position=(40.0, -180.0, 100.0),
             "pitch": round(pitch, 3), "yaw": round(yaw, 3), "roll": 0.0,
             "fov": fov, "controls": len(aset.controls),
             "operators": len(aset.operators),
-            "clip_channels": len(clip.channels)}
+            "clip_channels": len(clip.channels),
+            "ui_refresh": refresh_report}
 
 
 def remove_camera(name):

@@ -10,7 +10,13 @@ opencode.jsonc
 logs/
 shots/*.png
 shots/*.jpg
+ghidra-project/
+ghidra-home/
+tmp/
+.tmp/
 
 # Crash dumps
 *.mdmp
 *.dmp
+/shots
+/tools/ghidra

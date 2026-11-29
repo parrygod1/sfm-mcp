@@ -1,9 +1,10 @@
 # Screenshots
 
 `screenshot_window` is the only capture tool. It takes a Windows GDI grab
-of the visible SFM window, focused and restored first (and re-minimized
-afterwards if it was minimized). Output defaults to `shots\shot_NNN.png`;
-the folder is gitignored.
+of the visible SFM window, focused and restored first. It deliberately
+leaves SFM restored afterward: this build can return from a minimized state
+with an empty gray viewport. Output defaults to `shots\shot_NNN.png`; the
+folder is gitignored.
 
 Why not in-source capture:
 
@@ -22,6 +23,8 @@ python tools/grab_window.py [output.png]
 ```
 
 The SFM window must be visible on screen (not minimized or fully covered).
+Use Alt-Tab to switch away after capture; avoid minimizing SFM during live
+viewport work.
 
 ## Verifying visual changes
 

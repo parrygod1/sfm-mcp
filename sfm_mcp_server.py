@@ -82,16 +82,16 @@ Workflow tips:
   The model-side agent cannot view images; the user must check the file.
 - `spawn_light` / `remove_light` / `list_lights` manage generic lights under
   the scene's Lights DAG. `spawn_light` creates a selectable light with a
-  fresh animation set; SFM's UI still needs a manual visibility toggle to
-  notice newly added lights.
+  fresh animation set and refreshes it through the native eye-icon role.
 - `spawn_camera` / `remove_camera` / `list_cameras` manage native-structure
   cameras (9 controls, 8 rescale operators, 18-channel clip). `spawn_camera`
-  never clones and never hand-builds channelTrackGroup: in a truly empty
-  session, create any model/camera once through SFM's UI first.
+  never clones or hand-builds channelTrackGroup; an empty session is
+  bootstrapped once with SFM's native new-light action and retried safely.
 - `create_model` creates any MDL generically (bones, bind pose, transform
   controls, clip, flex controls, player eye/view target). No per-model
-  template and no sfm.CreateModel/CreateAnimationSet calls. Group template
-  coverage is validated; low-coverage models fall back to one `all` group.
+  template and no sfm.CreateModel/CreateAnimationSet calls. Empty sessions
+  use the same one-shot native bootstrap. Group-template coverage is
+  validated; low-coverage models fall back to one `all` group.
 - `spawn_model` / `remove_model` / `list_models` clone a UI-created model
   template (wrapper DAG + model/bones + anim set + clip), then rewire the
   copied controls to the CLIP channels. Optional model_path changes the MDL;
@@ -111,8 +111,10 @@ Workflow tips:
   log's LAST key drifting to a neighbor's value.
 - Selection-based engine queries can crash SFM (see
   docs/crash-forensics.md); prefer the element-tree tools.
-- Newly added elements do not refresh SFM's UI automatically; a manual
-  visibility toggle or viewport move is needed.
+- Spawned models, cameras and lights refresh through the native Animation
+  Set Editor eye-icon role; no manual visibility toggle is needed. If the
+  editor row is still queued, ui_refresh.queued is true and a one-shot Qt
+  timer completes the same native refresh.
 - `execute_python` runs arbitrary Python 2.7 INSIDE SFM. It is powerful
   and can crash or destabilize SFM - prefer the dedicated tools when
   possible.
@@ -205,12 +207,13 @@ mcp = MCPServer("sfm", instructions=INSTRUCTIONS, version="0.1.0")
 @mcp.tool()
 def screenshot_window(path: str = "") -> str:
     """Windows-level (GDI) screenshot of the SFM window - captures the
-    CURRENT frame on screen. If SFM is minimized it is restored for
-    the capture and re-minimized afterwards; if it is merely unfocused
-    it is brought to front first. In-source captures were removed: Qt
-    grabWidget returns stale D3D content, and the engine 'screenshot'
-    command captures something else entirely (user-verified). Default
-    saves under <MCP_HOME>/shots/."""
+    CURRENT frame on screen. If SFM is minimized it is restored for the
+    capture and left restored afterwards; re-minimizing this build can leave
+    the viewport on an empty gray map. If it is merely unfocused it is
+    brought to front first. In-source captures were removed: Qt grabWidget
+    returns stale D3D content, and the engine 'screenshot' command captures
+    something else entirely (user-verified). Default saves under
+    <MCP_HOME>/shots/."""
     try:
         ctypes.windll.shcore.SetProcessDpiAwareness(2)
     except Exception:
@@ -224,7 +227,7 @@ def screenshot_window(path: str = "") -> str:
         return ("ERROR: no 'Source Filmmaker [Beta]' window found "
                 "(not even minimized)")
     hwnd, title, was_min = found
-    SW_RESTORE, SW_MINIMIZE = 9, 6
+    SW_RESTORE = 9
     if was_min:
         try:
             user32.ShowWindow(hwnd, SW_RESTORE)
@@ -254,14 +257,14 @@ def screenshot_window(path: str = "") -> str:
     except Exception as e:
         return "ERROR: grab failed: %s" % e
     finally:
-        if was_min:
-            try:
-                user32.ShowWindow(hwnd, SW_MINIMIZE)
-            except Exception:
-                pass
+        # Intentionally leave SFM restored. This build can return from a
+        # minimized state with an empty gray viewport, so auto-minimizing
+        # after capture is unsafe.
+        pass
     return json.dumps({"path": out, "size": list(img.size),
                        "window": title[:80],
-                       "was_minimized": was_min}, indent=2)
+                       "was_minimized": was_min,
+                       "left_restored": True}, indent=2)
 
 
 @mcp.tool()
@@ -466,10 +469,9 @@ def spawn_camera(name: str, position: str = "40,-180,100",
 
     Creates DmeCamera + 9-control anim set + 8 rescale operators + native
     18-channel clip under Cameras. position/target are comma-separated XYZ;
-    the camera is aimed level (roll 0). Requires an existing native
-    channelTrackGroup - in a truly empty session, create any model/camera
-    once through SFM's UI first. The tool refuses to hand-build shared
-    track infrastructure (that corrupted a previous session).
+    the camera is aimed level (roll 0). A truly empty session is
+    bootstrapped once with SFM's native new-light action, then retried
+    automatically. The tool never hand-builds shared track infrastructure.
     """
     return _call_str("spawn_camera", name=name, position=position,
                      target=target, fov=fov, make_active=make_active)
@@ -514,8 +516,9 @@ def create_model(name: str, model_path: str, fullpath: str = "",
     controls + channels clip + MDL flex controls + player eye/view target.
     Player models default to yaw -180; other models default to yaw 0.
     group_mode: auto (validate template coverage, fallback to all),
-    template (force exact matches + Unknown), or all. Requires an existing
-    native channelTrackGroup; never hand-builds shared track infrastructure.
+    template (force exact matches + Unknown), or all. Empty sessions use
+    SFM's native one-shot track bootstrap; shared infrastructure is never
+    hand-built. The native eye-icon role refreshes the renderer afterward.
     """
     return _call_str("create_model", name=name, model_path=model_path,
                      fullpath=fullpath, position=position, yaw=yaw,

@@ -60,14 +60,19 @@ with custom names won't be forced into Valve's default groups.
 
 ## Requirements and safety
 
-- Requires an existing native `channelTrackGroup` / `animSetEditorChannels`
-  track (created by any UI-spawned model/camera)
+- Uses the native `channelTrackGroup` / `animSetEditorChannels` track. In a
+  truly empty shot it queues SFM's native **Create Animation Set for New
+  Light** action once, then the bridge retries automatically after the action
+  creates that shared infrastructure.
 - Never creates that shared infrastructure manually — a previous attempt
-  corrupted selection/evaluation session-wide
-- Never calls UI-context factories
-- All writes are inside one `vs.CUndoScopeGuard`
-- No visibility writes; SFM may need one manual visibility toggle to notice
-  the new model
+  corrupted selection/evaluation session-wide.
+- Never calls `sfm.CreateModel` / `sfm.CreateAnimationSet`; those require UI
+  script context and return `None` from the bridge pump.
+- Sets `modelName` before `OnAttachToDmeDag`, then attaches exactly once.
+- Populates native `flexnames` and `illumPositionDag` metadata.
+- Refreshes the renderer through the Animation Set Editor's native eye-icon
+  `CheckStateRole` (off/on), without mouse input or raw `visible` writes.
+- All writes are inside one `vs.CUndoScopeGuard`.
 
 ## Template cloning (fallback)
 

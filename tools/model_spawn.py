@@ -17,7 +17,9 @@ Generic creation (preferred, proven on Spy):
 Template cloning remains available for models whose native UI-created
 instance already exists. Both paths avoid sfm.CreateModel /
 sfm.CreateAnimationSet (UI-context-only) and never hand-build
-channelTrackGroup. Every mutation is inside one vs.CUndoScopeGuard.
+channelTrackGroup. In a truly empty shot the helper queues SFM's native
+new-light action once; the bridge retries after that action creates the
+shared track infrastructure. Every mutation is inside one vs.CUndoScopeGuard.
 """
 
 import math
@@ -35,6 +37,8 @@ except Exception:
 # The bridge supplies __file__ when caching this module.
 _ag_path = os.path.join(os.path.dirname(__file__), "animation_groups.py")
 execfile(_ag_path, globals())
+_bootstrap_path = os.path.join(os.path.dirname(__file__), "native_bootstrap.py")
+execfile(_bootstrap_path, globals())
 
 
 def shot():
@@ -95,12 +99,12 @@ def _find_parent(root, name, depth=0):
 def _native_track(s):
     tg = s.FindTrackGroup("channelTrackGroup")
     if tg is None:
-        raise RuntimeError(
-            "no native channelTrackGroup - create any model/camera once "
-            "through SFM's UI first")
+        info = queue_native_track_bootstrap(s)
+        raise NativeTrackBootstrapRequired(info)
     track = tg.FindTrack("animSetEditorChannels")
     if track is None:
-        raise RuntimeError("no native animSetEditorChannels track")
+        info = queue_native_track_bootstrap(s)
+        raise NativeTrackBootstrapRequired(info)
     return track
 
 
@@ -309,13 +313,14 @@ def create_model_from_mdl(name, model_path, fullpath="",
     guard = vs.CUndoScopeGuard(desc)
     try:
         wrapper = vs.CreateElement("DmeDag", name, s.GetFileId())
-        s.scene.AddChild(wrapper)
         wrapper.transform.GetAttribute("position").SetValue(pos)
         wrapper.transform.GetAttribute("orientation").SetValue(identity)
 
         model = vs.CreateElement("DmeGameModel", name + "_GameModel",
                                  s.GetFileId())
-        wrapper.AddChild(model)
+        # Native factory ordering is required: DmeGameModel::OnAttachToDmeDag
+        # initializes its renderer from modelName. Attaching an unnamed model
+        # dereferences a null MDL context and can terminate SFM.
         model.SetValue("modelName", model_path)
         if fullpath:
             model.SetValue("fullpath", str(fullpath))
@@ -327,6 +332,10 @@ def create_model_from_mdl(name, model_path, fullpath="",
         model.SetValue("evaluateProceduralBones", True)
         model.transform.GetAttribute("position").SetValue(zero)
         model.transform.GetAttribute("orientation").SetValue(model_rot)
+        # The native factory explicitly initializes and attaches the model
+        # after modelName is set. OnAttachToDmeDag also inserts the child;
+        # calling AddChild afterwards would duplicate the whole hierarchy.
+        model.OnAttachToDmeDag(wrapper)
         sfmApp.ProcessEvents()
 
         handle = model.GetModelHandle()
@@ -342,6 +351,19 @@ def create_model_from_mdl(name, model_path, fullpath="",
         if n_bones <= 0:
             raise RuntimeError("MDL has no bones: " + model_path)
         model.AddBones(hdr, 0, n_bones)
+
+        # Native DmeGameModel render/flex metadata.  The UI factory creates
+        # both fields; without them some builds leave player models invisible
+        # even though the MDL handle and skeleton are valid.
+        if not model.HasAttribute("flexnames"):
+            model.AddAttribute("flexnames", vs.AT_STRING_ARRAY)
+        flex_attr = model.GetAttribute("flexnames")
+        flex_attr.SetCount(int(hdr.numflexcontrollers))
+        for i in range(int(hdr.numflexcontrollers)):
+            flex_attr[i] = str(hdr.pFlexcontroller(i).pszName())
+        if not model.HasAttribute("illumPositionDag"):
+            model.AddAttribute("illumPositionDag", vs.AT_ELEMENT)
+        model.SetValue("illumPositionDag", model.bones[0])
 
         # Map copied bone transforms to their DAG names.
         dag_names = {}
@@ -553,8 +575,14 @@ def create_model_from_mdl(name, model_path, fullpath="",
 
         group_report = apply_groups(aset, mode=group_mode,
                                     min_coverage=min_coverage)
+        # Match SFM's native script factory: publish the fully-built wrapper
+        # to the scene only after the model, controls, clip and groups exist.
+        s.scene.AddChild(wrapper)
         sfmApp.SetHeadTimeInFrames(0)
-        sfmApp.ProcessEvents()
+        # The editor eye-icon role is the native scene-cache notification.
+        # Toggle it off/on programmatically so the new model renders without
+        # a manual click, mouse event or raw DME visibility write.
+        refresh_report = refresh_native_element_visibility(name)
     finally:
         del guard
 
@@ -569,7 +597,8 @@ def create_model_from_mdl(name, model_path, fullpath="",
             "group_mode": group_report["mode"],
             "group_fallback": group_report["fallback"],
             "group_coverage": round(group_report["coverage"], 3),
-            "group_unmatched": len(group_report["unmatched"])}
+            "group_unmatched": len(group_report["unmatched"]),
+            "ui_refresh": refresh_report}
 
 
 def remove_model(name):
