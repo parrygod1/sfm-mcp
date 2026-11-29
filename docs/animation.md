@@ -7,12 +7,14 @@ session rebuild after an SFM crash.
 
 ## Tools
 
-| Tool | Purpose |
-|---|---|
-| `animate_rot` / `animate_pos` | Key a rotation/position animation over a frame range |
-| `animate_value` | Key a float/stereo value control (flexes) over time |
-| `key_rot` / `key_pos` / `key_value` | Single-frame variants |
-| `read_rot` / `read_pos` | Read the logged pose at a frame |
+| Tool                                | Purpose                                                             |
+| ----------------------------------- | ------------------------------------------------------------------- |
+| `animate_rot` / `animate_pos`       | Key a rotation/position animation over a frame range                |
+| `animate_value`                     | Key a float/stereo value control (flexes) over time                 |
+| `key_rot` / `key_pos` / `key_value` | Single-frame variants                                               |
+| `read_rot` / `read_pos`             | Read the logged pose at a frame                                     |
+| `audit_anim`                        | Health report: keys, bookmark frames, alignment                     |
+| `animate_batch`                     | Write a whole multi-control plan in one call (2 transactions total) |
 
 `anchors` format (comma = values, semicolon = anchors):
 
@@ -78,10 +80,35 @@ keyframes — this cost a whole debugging session to isolate.
   (wrote mismatched values), `log.GetKeyValue(int)` (index vs time arg
   mismatch), `log.RemoveBookmark(t, c)` (silently no-ops).
 
+## Speed & safety workflow
+
+- **`animate_batch`** writes a whole plan in one call — everything is
+  resolved and snapshotted before the first write (a bad control name
+  aborts cleanly), then all keys go in one transaction and all bookmarks
+  in a second:
+
+  ```
+  animate_batch(plan='[{"op": "rot", "name": "bip_head",
+    "anim_set": "heavy", "sparse": true,
+    "anchors": [[0,0,0,0],[12,0,20,0],[24,0,-20,0]]},
+    {"op": "pos", "name": "rootTransform",
+    "anim_set": "soccer_ball1", "relative": false,
+    "anchors": [[0,215.5,268.3,215.6],[96,215.5,268.3,135.7]]}]')
+  ```
+
+- **`audit_anim`** after every write. It reports key frames, bookmark
+  frames, stale bookmarks (markers with no key) and unbookmarked keys.
+  Alignment problems are what made keyframes invisible in the Graph
+  Editor. Watch for the **last key of a log drifting** — it happened
+  twice on the head; the audit catches it.
+- Compression may cull the written keys further at any later point
+  (keys_before→after drifts over time); run `audit_anim` before
+  assuming an animation still has its shape.
+
 ## Raw helper form
 
 ```python
-execfile(r"D:\Work\programming\sfm-mcp\tools\animate.py")
+execfile(r"<MCP_HOME>\tools\animate.py")
 animate_rot("bip_upperArm_R", [(0, 0, 0, 0), (30, 0, 0, -40),
                                (60, 0, 0, 0), (90, 0, 0, -40),
                                (120, 0, 0, 0)], sparse=True)

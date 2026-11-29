@@ -10,6 +10,28 @@ inside SFM's own Python 2.7. No engine binaries are modified.
 
 ## Install
 
+### 0. Machine configuration (once per machine)
+
+Everything else in the repo is machine-agnostic; per-machine values live
+in two places:
+
+1. **`config.py`** — copy `config.example.py` and fill in: the repo folder
+   (`MCP_HOME`), the SFM install (`SFM_GAME_DIR`, `SFM_EXE`) and the
+   default session (`DEFAULT_SESSION`). `config.py` is gitignored.
+2. **`SFM_MCP_HOME` environment variable** (user-level) — how the in-SFM
+   bridge finds the repo, since `__file__` is unavailable under
+   `execfile` in Python 2:
+
+   ```powershell
+   [Environment]::SetEnvironmentVariable('SFM_MCP_HOME', '<MCP_HOME>', 'User')
+   ```
+
+   Fallback if you skip it: the autorun asset writes a marker file
+   (`game\sfmmcp\sfm_mcp_home.txt`) from the path configured inside it.
+
+Optionally also set `SFM_GAME_DIR` and `SFM_SESSION` env vars for
+`launch_sfm.cmd` (it has editable fallback lines instead).
+
 ### 1. Python 3 (server process)
 
 Requires Python 3.10+ on PATH:
@@ -23,7 +45,7 @@ pip install -r requirements.txt
 The bridge can be started manually from SFM's Script Editor:
 
 ```python
-execfile(r"D:\Work\programming\sfm-mcp\sfm_bridge.py")
+execfile(r"<MCP_HOME>\sfm_bridge.py")
 ```
 
 Re-running that line hot-reloads the bridge without restarting SFM.
@@ -43,7 +65,7 @@ to be running when a tool is actually called.
 To register globally instead:
 
 ```sh
-opencode mcp add sfm -- python D:/Work/programming/sfm-mcp/sfm_mcp_server.py
+opencode mcp add sfm -- python <MCP_HOME>/sfm_mcp_server.py
 ```
 
 If a tool definition changes, reconnect the MCP server (`/mcps`); the tool
@@ -62,6 +84,9 @@ list is built when the server process imports the module.
 | `move` / `rotate` | Key existing transform channels (undo-guarded) |
 | `set_flex` / `get_flex` | Key single and stereo face flex channels |
 | `animate_rot` / `animate_pos` / `animate_value` | Key eased animations over frame ranges |
+| `animate_batch` | Write a whole multi-control animation plan in one call |
+| `audit_anim` | Key/bookmark health report for a control |
+| `save_session` | Save the document programmatically |
 | `key_rot` / `key_pos` / `key_value` | Single-frame animation keys |
 | `read_rot` / `read_pos` | Read logged pose at a frame |
 | `set_head_time` / `refresh_frame` | Playhead and event pump |

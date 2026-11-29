@@ -8,7 +8,7 @@ a separate Python 3 process) proxies to OpenCode.
 
 Nothing is written into the SFM install. Load it from the Script Editor:
 
-    execfile(r"D:\\Work\\programming\\sfm-mcp\\sfm_bridge.py")
+    execfile(r"<MCP_HOME>\sfm_bridge.py")
 
 Design notes
 ------------
@@ -87,8 +87,37 @@ PORT = 7250
 POLL_MS = 20            # QTimer interval that pumps the work queue
 REQUEST_TIMEOUT = 120.0  # seconds a socket thread waits for the main thread
 
-SHOT_DIR = r"D:\Work\programming\sfm-mcp\shots"
-LOG_PATH = r"D:\Work\programming\sfm-mcp\logs\bridge.log"
+
+def _find_home():
+    """Locate this repo (machine-agnostic bootstrap, no __file__ under
+    execfile in Py2).
+
+    1. SFM_MCP_HOME environment variable (set once per machine).
+    2. Marker file game/sfmmcp/sfm_mcp_home.txt (written by the autorun
+       asset - the game folder is the cwd inside SFM).
+    3. Give up with instructions.
+    """
+    h = os.environ.get("SFM_MCP_HOME", "")
+    if h and os.path.isdir(h):
+        return h
+    try:
+        marker = os.path.join(os.getcwd(), "sfmmcp", "sfm_mcp_home.txt")
+        if os.path.isfile(marker):
+            h = open(marker).read().strip()
+            if h and os.path.isdir(h):
+                return h
+    except Exception:
+        pass
+    raise RuntimeError(
+        "sfm-mcp: cannot locate the repo home. Set the SFM_MCP_HOME "
+        "environment variable to the repo folder (the one containing "
+        "sfm_bridge.py), or install the autorun asset which writes "
+        "game/sfmmcp/sfm_mcp_home.txt")
+
+
+MCP_HOME = _find_home()
+SHOT_DIR = os.path.join(MCP_HOME, "shots")
+LOG_PATH = os.path.join(MCP_HOME, "logs", "bridge.log")
 
 
 def _blog(msg):
@@ -784,7 +813,7 @@ def t_get_flex(name, anim_set=None):
 # ---------------------------------------------------------------------------
 # Generic light spawning (session-specific helper, loaded on demand)
 # ---------------------------------------------------------------------------
-LIGHT_SPAWN_SCRIPT = r"D:\Work\programming\sfm-mcp\tools\light_spawn.py"
+LIGHT_SPAWN_SCRIPT = os.path.join(MCP_HOME, "tools", "light_spawn.py")
 
 
 def _light_spawn_ns():
@@ -854,7 +883,7 @@ def t_list_lights():
 # ---------------------------------------------------------------------------
 # Generic animation keying (session-specific helper, loaded on demand)
 # ---------------------------------------------------------------------------
-ANIMATE_SCRIPT = r"D:\Work\programming\sfm-mcp\tools\animate.py"
+ANIMATE_SCRIPT = os.path.join(MCP_HOME, "tools", "animate.py")
 
 
 def _animate_ns(refresh_script=False):
@@ -976,6 +1005,45 @@ def t_read_pos(name, frame, anim_set=None):
                                      **_anim_kwargs(anim_set, False))
 
 
+def t_audit_anim(name, anim_set=None):
+    """Health report: keys, bookmarks, alignment for a control's logs."""
+    return _animate_ns()["audit_anim"](str(name),
+                                       **_anim_kwargs(anim_set, False))
+
+
+def t_animate_batch(plan, undo_desc=None, refresh_script=False):
+    """Write a whole animation plan (list of op dicts) in one call."""
+    ns = _animate_ns(refresh_script)
+    data = json.loads(str(plan))
+    if isinstance(data, dict) and "ops" in data:
+        ops = data["ops"]
+    else:
+        ops = data
+    if not isinstance(ops, list):
+        raise ValueError("batch plan must be a list of ops")
+    return ns["animate_batch"](ops, undo_desc=undo_desc)
+
+
+# ---------------------------------------------------------------------------
+# Session save
+# ---------------------------------------------------------------------------
+def t_save_session(path=None):
+    """Save the current document. Returns {'saved': True, 'path': str}.
+
+    This SFM build's SaveDocument binding is malformed for the bool
+    forceSilent arg (both kwarg and positional raise RuntimeError), so
+    the single-arg overload is used: SaveDocument(filename) - silent on
+    success. Live-verified: the .dmx mtime updates. Confirm via the
+    file's mtime after calling.
+    """
+    if path is None or str(path).strip() == "":
+        raise ValueError("session path required, e.g. the full path of "
+                         "the running session's .dmx")
+    p = str(path)
+    sfmApp.SaveDocument(p)
+    return {"saved": True, "path": p}
+
+
 TOOL_TABLE = {
     "ping": t_ping,
     "session_info": t_session_info,
@@ -1004,6 +1072,9 @@ TOOL_TABLE = {
     "key_value": t_key_value,
     "read_rot": t_read_rot,
     "read_pos": t_read_pos,
+    "audit_anim": t_audit_anim,
+    "animate_batch": t_animate_batch,
+    "save_session": t_save_session,
 }
 
 

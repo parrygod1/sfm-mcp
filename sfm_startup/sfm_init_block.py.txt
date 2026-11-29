@@ -1,13 +1,17 @@
 # Append to:
-#   D:\Games\Steam\steamapps\common\SourceFilmmaker\game\usermod\scripts\sfm\sfm_init.py
+#   <SFM game dir>\usermod\scripts\sfm\sfm_init.py
 #
 # SFM MCP bridge: Autoinit Manager bootstrap.
-# Runs workshop/scripts/sfm/sfm_init_local.py, which executes every mod's
-# scripts/sfm/autoinit/*.py at startup - including our bridge_autorun.py.
-# Remove this block to uninstall.
+# Machine-agnostic: locates the workshop Autoinit Manager relative to
+# the game folder (the cwd when this hook runs), no absolute paths.
+# Runs workshop/scripts/sfm/sfm_init_local.py, which executes every
+# mod's scripts/sfm/autoinit/*.py at startup - including our
+# bridge_autorun.py. Remove this block to uninstall.
 
 try:
-    _sfm_autoinit_path = r"D:\Games\Steam\steamapps\common\SourceFilmmaker\game\workshop\scripts\sfm\sfm_init_local.py"
+    import os
+    _sfm_autoinit_path = os.path.join(
+        os.getcwd(), "workshop", "scripts", "sfm", "sfm_init_local.py")
     exec(open(_sfm_autoinit_path).read(), globals())
 except Exception:
     import traceback

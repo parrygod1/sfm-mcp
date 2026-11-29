@@ -19,18 +19,42 @@ import json
 import os
 import socket
 import subprocess
+import sys
 import time
 
 from PIL import Image, ImageGrab
 
 from mcp.server.mcpserver import MCPServer
 
-PROJ_SHOTS_DIR = r"D:\Work\programming\sfm-mcp\shots"
-SFM_EXE = (r"D:\Games\Steam\steamapps\common"
-           r"\SourceFilmmaker\game\sfm.exe")
-SFM_GAME_DIR = (r"D:\Games\Steam\steamapps\common"
-                r"\SourceFilmmaker\game")
-DEFAULT_SESSION = r"d:\work\sfm-blender\mtt_heavy_test.dmx"
+# Machine-specific values come from config.py next to this file
+# (see config.example.py). Environment variables override.
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_PROJ_SHOTS_DIR = os.path.join(_HERE, "shots")
+
+
+def _load_config():
+    """Import config.py if present; env vars override; missing values
+    stay None and the tools that need them raise a clear error."""
+    cfg = {}
+    sys.path.insert(0, _HERE)
+    try:
+        import config  # noqa
+        cfg = {k: getattr(config, k) for k in
+               ("MCP_HOME", "SFM_GAME_DIR", "SFM_EXE", "DEFAULT_SESSION")}
+    except Exception:
+        pass
+    for key in ("SFM_GAME_DIR", "SFM_EXE", "SFM_SESSION"):
+        v = os.environ.get(key)
+        if v:
+            cfg[key] = v
+    cfg["SFM_SESSION"] = cfg.get("SFM_SESSION") or cfg.get("DEFAULT_SESSION")
+    return cfg
+
+
+_CFG = _load_config()
+SFM_EXE = _CFG.get("SFM_EXE")
+SFM_GAME_DIR = _CFG.get("SFM_GAME_DIR")
+DEFAULT_SESSION = _CFG.get("SFM_SESSION")
 
 BRIDGE_HOST = "127.0.0.1"
 BRIDGE_PORT = 7250
@@ -43,7 +67,7 @@ Source Filmmaker (SFM) control bridge.
 Prerequisites: SFM must be running with a session open and the bridge
 active. It auto-starts at SFM launch if the startup assets are installed;
 otherwise run in SFM's Script Editor:
-    execfile(r"D:\\Work\\programming\\sfm-mcp\\sfm_bridge.py")
+    execfile(r"<MCP_HOME>\sfm_bridge.py")
 
 Workflow tips:
 - Call `ping` first to confirm the bridge is alive.
@@ -68,6 +92,10 @@ Workflow tips:
 - For animation over time prefer `animate_rot` / `animate_pos` /
   `animate_value` (key every frame in the range; snapshot-first). Rig-driven
   controls (IK arms) re-bake their log on edit - have Ctrl+Z ready.
+- `animate_batch` writes several controls in one call; `audit_anim` checks
+  key/bookmark alignment after writes; `save_session(path)` saves
+  programmatically. Run audit after every animation write - watch for the
+  log's LAST key drifting to a neighbor's value.
 - Selection-based engine queries can crash SFM (see
   docs/crash-forensics.md); prefer the element-tree tools.
 - Newly added elements do not refresh SFM's UI automatically; a manual
@@ -87,7 +115,7 @@ def _call(tool, **args):
         raise RuntimeError(
             "SFM bridge not reachable on %s:%d. Start SFM, open a session, "
             "then run in SFM's Script Editor: "
-            "execfile(r'D:\\Work\\programming\\sfm-mcp\\sfm_bridge.py')"
+            "execfile(r'<MCP_HOME>\\sfm_bridge.py')"
             % (BRIDGE_HOST, BRIDGE_PORT)
         )
     try:
@@ -169,7 +197,7 @@ def screenshot_window(path: str = "") -> str:
     it is brought to front first. In-source captures were removed: Qt
     grabWidget returns stale D3D content, and the engine 'screenshot'
     command captures something else entirely (user-verified). Default
-    saves under D:/Work/programming/sfm-mcp/shots/."""
+    saves under <MCP_HOME>/shots/."""
     try:
         ctypes.windll.shcore.SetProcessDpiAwareness(2)
     except Exception:
@@ -204,7 +232,7 @@ def screenshot_window(path: str = "") -> str:
         bbox = (max(0, rect.left), max(0, rect.top),
                 rect.right, rect.bottom)
         out = path or os.path.join(
-            PROJ_SHOTS_DIR, "window_%d.png" % int(time.time()))
+            _PROJ_SHOTS_DIR, "window_%d.png" % int(time.time()))
         d = os.path.dirname(out)
         if d and not os.path.isdir(d):
             os.makedirs(d)
@@ -348,13 +376,17 @@ def get_flex(name: str, anim_set: str = "") -> str:
 @mcp.tool()
 def launch_sfm(session: str = "") -> str:
     """Launch SFM directly with -sfm_loadsession to auto-load a session
-    (default: d:/work/sfm-blender/mtt_heavy_test.dmx). Steam must be
-    running. Refuses to launch if SFM is already up (the bridge binds
+    (default: the configured DEFAULT_SESSION from config.py). Steam must
+    be running. Refuses to launch if SFM is already up (the bridge binds
     port 7250 once). The agent must ask the user for approval before
     calling this (standing rule)."""
-    if not os.path.isfile(SFM_EXE):
-        return "ERROR: sfm.exe not found: %s" % SFM_EXE
+    if not SFM_EXE or not os.path.isfile(SFM_EXE):
+        return ("ERROR: sfm.exe not configured - set SFM_EXE in config.py "
+                "(see config.example.py)")
     sess = session or DEFAULT_SESSION
+    if not sess:
+        return ("ERROR: no session configured - set DEFAULT_SESSION in "
+                "config.py (see config.example.py)")
     if not os.path.isfile(sess):
         return "ERROR: session file not found: %s" % sess
     try:
@@ -378,8 +410,7 @@ def launch_sfm(session: str = "") -> str:
         "pid": proc.pid,
         "session": sess,
         "note": "wait for full load, then Windows > Script Editor > "
-                "execfile(r'D:\\Work\\programming\\sfm-mcp"
-                "\\sfm_bridge.py') to start the bridge",
+                "execfile(r'<MCP_HOME>\\sfm_bridge.py') to start the bridge",
     }, indent=2)
 
 
@@ -497,6 +528,39 @@ def read_pos(name: str, frame: int, anim_set: str = "") -> str:
     """Read the logged position at a frame."""
     return _call_str("read_pos", name=name, frame=frame,
                      anim_set=anim_set or None)
+
+
+@mcp.tool()
+def audit_anim(name: str, anim_set: str = "") -> str:
+    """Health report for a control's logs: keys, bookmarks, alignment.
+
+    Returns per-log key/bookmark frames plus stale_bookmarks and
+    unbookmarked_keys - alignment problems are what make scripted
+    keyframes invisible in the Graph Editor.
+    """
+    return _call_str("audit_anim", name=name, anim_set=anim_set or None)
+
+
+@mcp.tool()
+def animate_batch(plan: str) -> str:
+    """Write a whole animation plan in ONE call (one keys transaction +
+    one bookmarks transaction total).
+
+    plan: JSON list of ops:
+      [{"op": "rot"|"pos"|"value", "name": "control",
+        "anim_set": "set", "anchors": [[frame, v...], ...],
+        "ease": "cosine"|"linear"|"hold", "relative": true,
+        "sparse": false}, ...]
+    anchors per op: rot/pos = [frame, a, b, c], value = [frame, v].
+    """
+    return _call_str("animate_batch", plan=plan)
+
+
+@mcp.tool()
+def save_session(path: str) -> str:
+    """Save the current document to `path` (full session .dmx path),
+    silently. Verify the file mtime afterwards to confirm."""
+    return _call_str("save_session", path=path)
 
 
 @mcp.tool()

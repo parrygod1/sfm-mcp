@@ -5,7 +5,7 @@
 In SFM: **Windows > Script Editor**, then:
 
 ```python
-execfile(r"D:\Work\programming\sfm-mcp\sfm_bridge.py")
+execfile(r"<MCP_HOME>\sfm_bridge.py")
 ```
 
 Re-running this line hot-reloads the bridge in place.
@@ -20,23 +20,27 @@ hook. It executes every mod's `scripts\sfm\autoinit\*.py` at startup.
    to:
 
    ```
-   D:\Games\Steam\steamapps\common\SourceFilmmaker\game\sfmmcp\scripts\sfm\autoinit\bridge_autorun.py
+   <SFM game dir>\sfmmcp\scripts\sfm\autoinit\bridge_autorun.py
    ```
 
-   Adjust the `BRIDGE` and `LOG` paths at the top if this repo is not at
-   `D:\Work\programming\sfm-mcp`.
+   The asset is machine-agnostic: it reads the `SFM_MCP_HOME`
+   environment variable, or edit its `MCP_HOME_FALLBACK` line for your
+   machine. It then writes the marker file
+   `<SFM game dir>\sfmmcp\sfm_mcp_home.txt` that the bridge bootstraps
+   from.
 
 2. Append the contents of
    [`sfm_startup/sfm_init_block.py.txt`](../sfm_startup/sfm_init_block.py.txt)
    to:
 
    ```
-   D:\Games\Steam\steamapps\common\SourceFilmmaker\game\usermod\scripts\sfm\sfm_init.py
+   <SFM game dir>\usermod\scripts\sfm\sfm_init.py
    ```
 
-   This bootstraps `workshop\scripts\sfm\sfm_init_local.py` (the Autoinit
-   Manager) — a pre-existing workshop script, not something this repo
-   installs.
+   This block locates the Autoinit Manager relative to the game folder
+   (no absolute paths) and bootstraps
+   `workshop\scripts\sfm\sfm_init_local.py` — a pre-existing workshop
+   script, not something this repo installs.
 
 After a restart, the session loads and the bridge starts automatically;
 no pasting is needed. Startup progress is logged to `logs/autorun.log`
@@ -64,7 +68,7 @@ Options:
 1. **Steam launch options (persistent):** Properties > Set Launch Options:
 
    ```
-   -sfm_loadsession "d:\work\sfm-blender\mtt_heavy_test.dmx"
+   -sfm_loadsession "<path to your session .dmx>"
    ```
 
 2. **`launch_sfm.cmd`** in this repo — double-click to launch with that

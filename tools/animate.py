@@ -2,9 +2,9 @@
 """Generic animation keying for SFM MCP (session helper, not the bridge).
 
 Load from the bridge (it does this automatically and caches the module):
-    execfile(r"D:\\Work\\programming\\sfm-mcp\\tools\\animate.py")
+    execfile(r"<MCP_HOME>\tools\animate.py")
 
-Proven recipe (2026-11-29, head shake + delta-0 plumbing tests):
+Proven recipe (2026-11-29, head shake + arm waves + ball bounce):
   * Key an EXISTING channel's log at absolute log time
         t(frame) = DmeTime_t(TIME_BASE + frame / fps)      # TIME_BASE = 5.0
     - `channel.GetCurrentTime()` is the evaluation clock but does NOT
@@ -14,14 +14,26 @@ Proven recipe (2026-11-29, head shake + delta-0 plumbing tests):
     keys it deems redundant - including EXISTING keys outside the
     keyed range (live-verified: a delta-0 write flattened a 394-key
     log to 2 keys). Defense used here: snapshot the base pose for the
-    WHOLE log span before any write, then re-key base(+delta) for
-    every frame of that span. Compression may still cull static
-    spans - harmless, interpolation reproduces the values.
+    WHOLE write range before any write, then re-key base(+delta) for
+    every frame of that range. Compression may still cull static
+    spans - harmless, interpolation reproduces the values. Verify
+    with read_rot/read_pos or audit_anim, never by key counts.
   * Relative animation composes the delta onto the snapshotted pose,
     preserving any existing motion.
-  * All writes inside one vs.CUndoScopeGuard - one tool call, one
-    Ctrl+Z entry.
+  * TWO undo transactions per write: (1) all SetKey writes, (2) all
+    AddBookmark writes. Keys + bookmarks in ONE transaction produced
+    keys that never showed in the Graph Editor; the split order
+    displayed correctly every time (head, neck, both arms).
+  * Bookmarks are the Graph Editor's keyframe markers - quaternion /
+    vector logs carry per-axis bookmarks (3 components), float logs
+    one component.
   * Stereo value controls: both right/left channels are keyed.
+
+Forbidden APIs (crash or silent corruption when called headlessly):
+log.GetKeyCurveType / log.IsUsingCurveTypes (SFM crash, see
+docs/crash-forensics.md crash #5), log.InsertKey with curve-type arg
+(mismatched values), log.GetKeyValue(int) (index/time arg mismatch),
+log.RemoveBookmark (silently no-ops).
 """
 
 import math
@@ -127,6 +139,11 @@ def _eased(a, b, u, ease):
     return a + (b - a) * s
 
 
+def _norm_anchors(anchors):
+    return sorted([(int(x[0]),) + tuple(float(v) for v in x[1:])
+                   for x in anchors])
+
+
 def _per_frame_deltas(anchors, ease):
     """Expand anchor list into {frame: delta-tuple} for every int frame.
 
@@ -162,11 +179,6 @@ def _per_frame_deltas(anchors, ease):
     return frames
 
 
-def _norm_anchors(anchors):
-    return sorted([(int(x[0]),) + tuple(float(v) for v in x[1:])
-                   for x in anchors])
-
-
 def _anchor_range(anchors):
     """Per-frame deltas for the ANCHOR range only (no span expansion).
 
@@ -199,6 +211,119 @@ def _bookmark_log(log, frames, fps=None):
             log.AddBookmark(t, c)
 
 
+# ---------------------------------------------------------------------------
+# Op preparation (shared by animate_* and animate_batch)
+# ---------------------------------------------------------------------------
+
+def _op_frames(anchors, sparse):
+    """deltas + frame list for one op."""
+    if sparse:
+        deltas = {int(a[0]): tuple(a[1:]) for a in anchors}
+        return deltas, sorted(deltas)
+    return _anchor_range(anchors)
+
+
+def _prepare(kind, name, anim_set, anchors, ease, relative, sparse):
+    """Resolve + snapshot one op. Returns a write plan dict."""
+    a, ctrl, _kind = resolve(name, anim_set)
+    anchors = _norm_anchors(anchors)
+    if kind == "rot":
+        _pos_ch, ch = _rot_channels(ctrl)
+        if ch is None:
+            raise RuntimeError("'%s' has no orientationChannel" % name)
+        logs = [ch.GetLog()]
+    elif kind == "pos":
+        ch, _rot_ch = _rot_channels(ctrl)
+        if ch is None:
+            raise RuntimeError("'%s' has no positionChannel" % name)
+        logs = [ch.GetLog()]
+    elif kind == "value":
+        single, rlog, llog = _value_channels(ctrl)
+        if single is None and rlog is None:
+            raise RuntimeError("'%s' has no drivable channel (data-only "
+                               "flex)" % name)
+        logs = [lg for lg in (single, rlog, llog) if lg is not None]
+    else:
+        raise ValueError("unknown op kind: %r" % kind)
+    deltas, frames = _op_frames(anchors, sparse)
+    base = {}
+    for f in frames:
+        base[f] = [lg.GetValue(t_at(f)) for lg in logs]
+    return {"kind": kind, "name": str(name), "anim_set": a.GetName(),
+            "logs": logs, "frames": frames, "deltas": deltas,
+            "base": base, "relative": bool(relative),
+            "keys_before": logs[0].GetKeyCount(),
+            "stereo": kind == "value" and single is None}
+
+
+def _write_prepared(p):
+    """Write one prepared op's keys. Call inside an undo guard."""
+    log = p["logs"][0]
+    for f in p["frames"]:
+        t = t_at(f)
+        d = p["deltas"].get(f, (0.0, 0.0, 0.0))
+        if p["kind"] == "rot":
+            qd = Quaternion()
+            AngleQuaternion(QAngle(d[0], d[1], d[2]), qd)
+            if p["relative"]:
+                q = _qmul(qd, p["base"][f][0])
+            else:
+                q = qd
+            log.SetKey(t, q)
+        elif p["kind"] == "pos":
+            cur = p["base"][f][0]
+            dx, dy, dz = d
+            if p["relative"]:
+                v = vs.Vector(cur.x + dx, cur.y + dy, cur.z + dz)
+            else:
+                v = vs.Vector(dx, dy, dz)
+            log.SetKey(t, v)
+        else:  # value
+            d0 = d[0]
+            for k, lg in enumerate(p["logs"]):
+                lg.SetKey(t, p["base"][f][k] + d0)
+
+
+def _summarize(p):
+    log = p["logs"][0]
+    out = {"control": p["name"], "kind": p["kind"],
+           "anim_set": p["anim_set"], "keys_before": p["keys_before"],
+           "keys_after": log.GetKeyCount(),
+           "frames": "%d-%d" % (p["frames"][0], p["frames"][-1]),
+           "keys_written": len(p["frames"]), "relative": p["relative"]}
+    if p["kind"] == "value":
+        out["stereo"] = p["stereo"]
+    return out
+
+
+def _frames_of(log):
+    n = log.GetKeyCount()
+    return sorted(set(int(round((log.GetKeyTime(i).GetSeconds()
+                                 - TIME_BASE) * _fps()))
+                      for i in range(n)))
+
+
+def _bookmark_frames(log):
+    try:
+        n = log.GetNumBookmarks(0)
+    except Exception:
+        return []
+    out = []
+    for i in range(n):
+        try:
+            # NOTE: arg order is (index, layer) - (layer, index) returns
+            # garbage times (live-verified 2026-11-29).
+            t = log.GetBookmarkTime(i, 0)
+            out.append(int(round((t.GetSeconds() - TIME_BASE) * _fps())))
+        except Exception:
+            continue
+    return sorted(set(out))
+
+
+# ---------------------------------------------------------------------------
+# Public API
+# ---------------------------------------------------------------------------
+
 def animate_rot(name, anchors, ease="cosine", relative=True, anim_set=None,
                 undo_desc=None, sparse=False):
     """Key a rotation animation on a transform control.
@@ -210,51 +335,22 @@ def animate_rot(name, anchors, ease="cosine", relative=True, anim_set=None,
     Relative mode composes the delta onto the snapshotted pose at each
     frame; absolute mode writes the raw angles.
     """
-    a, ctrl, _kind = resolve(name, anim_set)
-    _pos_ch, rot_ch = _rot_channels(ctrl)
-    if rot_ch is None:
-        raise RuntimeError("'%s' has no orientationChannel" % name)
-    log = rot_ch.GetLog()
-    anchors = _norm_anchors(anchors)
-    if sparse:
-        deltas = {int(a[0]): tuple(a[1:]) for a in anchors}
-        frames = sorted(deltas)
-    else:
-        deltas, frames = _anchor_range(anchors)
-    # Snapshot base poses BEFORE any write (compression-safe).
-    base = {}
-    for f in frames:
-        base[f] = log.GetValue(t_at(f))
-    keys_before = log.GetKeyCount()
+    p = _prepare("rot", name, anim_set, anchors, ease, relative, sparse)
     desc = undo_desc or ("sfm-mcp: animate %s frames %d-%d"
-                         % (name, frames[0], frames[-1]))
+                         % (p["name"], p["frames"][0], p["frames"][-1]))
     guard = vs.CUndoScopeGuard(desc)
     try:
-        for f in frames:
-            pitch, yaw, roll = deltas.get(f, (0.0, 0.0, 0.0))
-            qd = Quaternion()
-            AngleQuaternion(QAngle(pitch, yaw, roll), qd)
-            if relative:
-                q = _qmul(qd, base[f])
-            else:
-                q = qd
-            log.SetKey(t_at(f), q)
+        _write_prepared(p)
     finally:
         del guard
-    # Bookmarks in a SEPARATE transaction - keys+bookmarks in one undo
-    # produced keys that never showed in the Graph Editor (live-verified:
-    # head/neck two-step displayed, arms one-step did not).
     bguard = vs.CUndoScopeGuard(desc + " bookmarks")
     try:
-        _bookmark_log(log, frames)
+        for lg in p["logs"]:
+            _bookmark_log(lg, p["frames"])
     finally:
         del bguard
     sfmApp.SetHeadTimeInFrames(sfmApp.GetHeadTimeInFrames())
-    return {"control": str(name), "anim_set": a.GetName(),
-            "keys_before": keys_before, "keys_after": log.GetKeyCount(),
-            "frames": "%d-%d" % (frames[0], frames[-1]),
-            "keys_written": len(frames), "sparse": bool(sparse),
-            "ease": str(ease), "relative": bool(relative)}
+    return _summarize(p)
 
 
 def animate_pos(name, anchors, ease="cosine", relative=True, anim_set=None,
@@ -265,46 +361,22 @@ def animate_pos(name, anchors, ease="cosine", relative=True, anim_set=None,
     eased delta to the snapshotted position; absolute writes raw).
     sparse=True writes only the anchor keys (graph-editor style).
     """
-    a, ctrl, _kind = resolve(name, anim_set)
-    pos_ch, _rot_ch = _rot_channels(ctrl)
-    if pos_ch is None:
-        raise RuntimeError("'%s' has no positionChannel" % name)
-    log = pos_ch.GetLog()
-    anchors = _norm_anchors(anchors)
-    if sparse:
-        deltas = {int(a[0]): tuple(a[1:]) for a in anchors}
-        frames = sorted(deltas)
-    else:
-        deltas, frames = _anchor_range(anchors)
-    base = {}
-    for f in frames:
-        base[f] = log.GetValue(t_at(f))
-    keys_before = log.GetKeyCount()
+    p = _prepare("pos", name, anim_set, anchors, ease, relative, sparse)
     desc = undo_desc or ("sfm-mcp: animate %s frames %d-%d"
-                         % (name, frames[0], frames[-1]))
+                         % (p["name"], p["frames"][0], p["frames"][-1]))
     guard = vs.CUndoScopeGuard(desc)
     try:
-        for f in frames:
-            dx, dy, dz = deltas.get(f, (0.0, 0.0, 0.0))
-            cur = base[f]
-            if relative:
-                v = vs.Vector(cur.x + dx, cur.y + dy, cur.z + dz)
-            else:
-                v = vs.Vector(dx, dy, dz)
-            log.SetKey(t_at(f), v)
+        _write_prepared(p)
     finally:
         del guard
     bguard = vs.CUndoScopeGuard(desc + " bookmarks")
     try:
-        _bookmark_log(log, frames)
+        for lg in p["logs"]:
+            _bookmark_log(lg, p["frames"])
     finally:
         del bguard
     sfmApp.SetHeadTimeInFrames(sfmApp.GetHeadTimeInFrames())
-    return {"control": str(name), "anim_set": a.GetName(),
-            "keys_before": keys_before, "keys_after": log.GetKeyCount(),
-            "frames": "%d-%d" % (frames[0], frames[-1]),
-            "keys_written": len(frames), "sparse": bool(sparse),
-            "ease": str(ease), "relative": bool(relative)}
+    return _summarize(p)
 
 
 def animate_value(name, anchors, ease="cosine", anim_set=None,
@@ -314,44 +386,70 @@ def animate_value(name, anchors, ease="cosine", anim_set=None,
     anchors: list of (frame, value) tuples; stereo controls key BOTH
     right and left channels (the render drivers).
     """
-    a, ctrl, _kind = resolve(name, anim_set)
-    single, rlog, llog = _value_channels(ctrl)
-    if single is None and rlog is None:
-        raise RuntimeError("'%s' has no drivable channel (data-only "
-                           "flex)" % name)
-    anchors = [(int(x[0]), float(x[1]), 0.0, 0.0) for x in anchors]
-    logs = [lg for lg in (single, rlog, llog) if lg is not None]
-    if sparse:
-        deltas = {int(a[0]): tuple(a[1:]) for a in anchors}
-        frames = sorted(deltas)
-    else:
-        deltas, frames = _anchor_range(anchors)
-    base = {}
-    for f in frames:
-        base[f] = [lg.GetValue(t_at(f)) for lg in logs]
-    keys_before = logs[0].GetKeyCount()
+    p = _prepare("value", name, anim_set, anchors, ease, True, sparse)
     desc = undo_desc or ("sfm-mcp: animate %s frames %d-%d"
-                         % (name, frames[0], frames[-1]))
+                         % (p["name"], p["frames"][0], p["frames"][-1]))
     guard = vs.CUndoScopeGuard(desc)
     try:
-        for f in frames:
-            d = deltas.get(f, (0.0, 0.0, 0.0))[0]
-            for k, lg in enumerate(logs):
-                lg.SetKey(t_at(f), base[f][k] + d)
+        _write_prepared(p)
     finally:
         del guard
     bguard = vs.CUndoScopeGuard(desc + " bookmarks")
     try:
-        for lg in logs:
-            _bookmark_log(lg, frames)
+        for lg in p["logs"]:
+            _bookmark_log(lg, p["frames"])
     finally:
         del bguard
     sfmApp.SetHeadTimeInFrames(sfmApp.GetHeadTimeInFrames())
-    return {"control": str(name), "anim_set": a.GetName(),
-            "keys_before": keys_before, "keys_after": logs[0].GetKeyCount(),
-            "frames": "%d-%d" % (frames[0], frames[-1]),
-            "keys_written": len(frames), "sparse": bool(sparse),
-            "ease": str(ease), "stereo": single is None}
+    return _summarize(p)
+
+
+def animate_batch(plan, undo_desc=None):
+    """Write a whole animation plan in ONE call.
+
+    plan: list of op dicts (or {"ops": [...]}):
+        {"op": "rot"|"pos"|"value",
+         "name": control name, "anim_set": set name (optional),
+         "anchors": [[frame, v...], ...],
+         "ease": "cosine"|"linear"|"hold" (optional, default cosine),
+         "relative": true/false (optional, default true),
+         "sparse": true/false (optional, default false)}
+    Everything is resolved and snapshotted BEFORE any write; a bad
+    control name aborts cleanly with no partial writes. ALL keys go in
+    one transaction, ALL bookmarks in a second one.
+    """
+    if isinstance(plan, dict) and "ops" in plan:
+        plan = plan["ops"]
+    if not plan:
+        raise ValueError("empty batch plan")
+    prepared = []
+    for op in plan:
+        kind = str(op.get("op", "rot"))
+        anchors = [(int(a[0]),) + tuple(float(x) for x in a[1:])
+                   for a in op["anchors"]]
+        prepared.append(_prepare(kind, op["name"], op.get("anim_set"),
+                                 anchors, op.get("ease", "cosine"),
+                                 op.get("relative", True),
+                                 op.get("sparse", False)))
+    lo = min(p["frames"][0] for p in prepared)
+    hi = max(p["frames"][-1] for p in prepared)
+    desc = undo_desc or ("sfm-mcp: batch %d ops frames %d-%d"
+                         % (len(prepared), lo, hi))
+    guard = vs.CUndoScopeGuard(desc)
+    try:
+        for p in prepared:
+            _write_prepared(p)
+    finally:
+        del guard
+    bguard = vs.CUndoScopeGuard(desc + " bookmarks")
+    try:
+        for p in prepared:
+            for lg in p["logs"]:
+                _bookmark_log(lg, p["frames"])
+    finally:
+        del bguard
+    sfmApp.SetHeadTimeInFrames(sfmApp.GetHeadTimeInFrames())
+    return [_summarize(p) for p in prepared]
 
 
 def key_rot(name, frame, pitch=0.0, yaw=0.0, roll=0.0, relative=True,
@@ -360,7 +458,7 @@ def key_rot(name, frame, pitch=0.0, yaw=0.0, roll=0.0, relative=True,
     return animate_rot(name, [(int(frame), float(pitch), float(yaw),
                                float(roll))],
                        ease="cosine", relative=relative,
-                       anim_set=anim_set,
+                       anim_set=anim_set, sparse=True,
                        undo_desc="sfm-mcp: key rot %s @%d" % (name,
                                                               int(frame)))
 
@@ -371,7 +469,7 @@ def key_pos(name, frame, dx=0.0, dy=0.0, dz=0.0, relative=True,
     return animate_pos(name, [(int(frame), float(dx), float(dy),
                                float(dz))],
                        ease="cosine", relative=relative,
-                       anim_set=anim_set,
+                       anim_set=anim_set, sparse=True,
                        undo_desc="sfm-mcp: key pos %s @%d" % (name,
                                                               int(frame)))
 
@@ -379,7 +477,7 @@ def key_pos(name, frame, dx=0.0, dy=0.0, dz=0.0, relative=True,
 def key_value(name, frame, value, anim_set=None):
     """Single-frame value/flex key (see animate_value)."""
     return animate_value(name, [(int(frame), float(value))],
-                         ease="cosine", anim_set=anim_set,
+                         ease="cosine", anim_set=anim_set, sparse=True,
                          undo_desc="sfm-mcp: key value %s @%d"
                                    % (name, int(frame)))
 
@@ -402,6 +500,51 @@ def read_pos(name, frame, anim_set=None):
     v = pos_ch.GetLog().GetValue(t_at(frame))
     return {"frame": int(frame), "x": round(v.x, 3), "y": round(v.y, 3),
             "z": round(v.z, 3)}
+
+
+def audit_anim(name, anim_set=None):
+    """Health report for a control's logs: keys, bookmarks, alignment.
+
+    Returns per-log: key count + frames, bookmark count + frames, stale
+    bookmarks (marker with no key), unbookmarked keys (key with no
+    marker), and the pose at the first/last key. Alignment problems are
+    exactly what made scripted keyframes invisible in the Graph Editor.
+    """
+    _a, ctrl, kind = resolve(name, anim_set)
+    out = {"control": str(name), "anim_set": _a.GetName(),
+           "type": kind, "logs": []}
+    entries = []
+    try:
+        p_ch, r_ch = _rot_channels(ctrl)
+        if p_ch is not None:
+            entries.append(("position", p_ch.GetLog()))
+        if r_ch is not None:
+            entries.append(("orientation", r_ch.GetLog()))
+    except Exception:
+        pass
+    single, rlog, llog = _value_channels(ctrl)
+    if single is not None:
+        entries.append(("value", single))
+    elif rlog is not None and llog is not None:
+        entries.append(("stereo", rlog))
+    for label, log in entries:
+        try:
+            n_bm = log.GetNumBookmarks(0)
+        except Exception:
+            n_bm = None
+        info = {"log": label, "keys": log.GetKeyCount(),
+                "key_frames": _frames_of(log)}
+        if n_bm is not None:
+            info["bookmarks"] = n_bm
+            bm_frames = _bookmark_frames(log)
+            info["bookmark_frames"] = bm_frames
+            kf = set(info["key_frames"])
+            bf = set(bm_frames)
+            info["stale_bookmarks"] = sorted(bf - kf)
+            info["unbookmarked_keys"] = sorted(kf - bf)
+            info["aligned"] = (len(bf - kf) == 0 and len(kf - bf) == 0)
+        out["logs"].append(info)
+    return out
 
 
 def list_controls(anim_set=None, pattern=None):

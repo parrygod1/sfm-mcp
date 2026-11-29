@@ -3,6 +3,12 @@
 # Install asset: copy to
 #   game\sfmmcp\scripts\sfm\autoinit\bridge_autorun.py
 #
+# Machine-agnostic: the repo home is resolved in this order -
+#   1. SFM_MCP_HOME environment variable (set once per machine)
+#   2. the MCP_HOME_FALLBACK value below (edit for your machine)
+# It then writes the marker file game/sfmmcp/sfm_mcp_home.txt so the
+# bridge's own bootstrap can find the repo even without the env var.
+#
 # Executed automatically at SFM startup by KiwifruitDev's Autoinit
 # Manager (workshop/scripts/sfm/sfm_init_local.py), bootstrapped from
 # usermod/scripts/sfm/sfm_init.py.
@@ -10,20 +16,35 @@
 # To uninstall: delete the installed copy and remove the bootstrap block
 # from usermod/scripts/sfm/sfm_init.py.
 
+import os
 import traceback
 
-BRIDGE = r"D:\Work\programming\sfm-mcp\sfm_bridge.py"
-LOG = r"D:\Work\programming\sfm-mcp\logs\autorun.log"
+MCP_HOME_FALLBACK = r"<MCP_HOME>"  # edit for your machine if no env var
+
+BRIDGE = "sfm_bridge.py"
+
+
+def _home():
+    h = os.environ.get("SFM_MCP_HOME", "")
+    if h and os.path.isdir(h):
+        return h
+    if (MCP_HOME_FALLBACK != r"<MCP_HOME>"
+            and os.path.isdir(MCP_HOME_FALLBACK)):
+        return MCP_HOME_FALLBACK
+    return None
 
 
 def _log(msg):
     try:
-        import os
         import time
-        d = os.path.dirname(LOG)
+        home = _home()
+        if home is None:
+            return
+        path = os.path.join(home, "logs", "autorun.log")
+        d = os.path.dirname(path)
         if not os.path.isdir(d):
             os.makedirs(d)
-        with open(LOG, "a") as f:
+        with open(path, "a") as f:
             f.write("%s %s\n" %
                     (time.strftime("%Y-%m-%d %H:%M:%S"), msg))
     except Exception:
@@ -31,9 +52,23 @@ def _log(msg):
 
 
 try:
-    _log("autoinit: executing bridge")
-    execfile(BRIDGE)
-    _log("autoinit: bridge executed")
+    home = _home()
+    if home is None:
+        print ("sfm-mcp autorun: SFM_MCP_HOME not set and "
+               "MCP_HOME_FALLBACK not configured")
+    else:
+        # marker file: lets the bridge find the repo without the env var
+        try:
+            marker_dir = os.path.join(os.getcwd(), "sfmmcp")
+            if not os.path.isdir(marker_dir):
+                os.makedirs(marker_dir)
+            with open(os.path.join(marker_dir, "sfm_mcp_home.txt"), "w") as f:
+                f.write(home)
+        except Exception:
+            pass
+        _log("autoinit: executing bridge")
+        execfile(os.path.join(home, BRIDGE))
+        _log("autoinit: bridge executed")
 except Exception as e:
     _log("autoinit: bridge FAILED: %s" % e)
     _log(traceback.format_exc())

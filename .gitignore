@@ -2,6 +2,10 @@
 __pycache__/
 *.py[cod]
 
+# Per-machine configuration
+config.py
+opencode.jsonc
+
 # Runtime output
 logs/
 shots/*.png

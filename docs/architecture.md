@@ -32,7 +32,8 @@ sfm / sfmApp / sfmUtils / vs.*   (SFM's embedded API)
 |---|---|---|
 | `sfm_bridge.py` | SFM Python 2.7 | In-SFM TCP bridge and tool implementations |
 | `sfm_mcp_server.py` | Python 3.10+ | MCP stdio server, proxies to the bridge |
-| `opencode.jsonc` | OpenCode | Project-local MCP registration |
+| `opencode.jsonc` | OpenCode | Per-machine MCP registration (gitignored; see `opencode.jsonc.example`) |
+| `config.py` | Python 3 + docs | Per-machine paths (gitignored; see `config.example.py`) |
 | `requirements.txt` | Python 3 | `mcp>=2` SDK dependency |
 | `light_spawn.py` | SFM Python 2.7 | Source of truth for the light-spawn recipe, loaded by the bridge |
 | `animate.py` | SFM Python 2.7 | Generic animation keying helper, loaded by the bridge |

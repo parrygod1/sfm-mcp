@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """Generic light spawner for THIS SFM session (not part of the bridge).
 
-Load from the bridge with:
-    execfile(r"D:\\Work\\programming\\sfm-mcp\\tools\\light_spawn.py")
+Load from the bridge (it does this automatically and caches the module):
+    execfile(r"<MCP_HOME>\tools\light_spawn.py")
     spawn_light("my_light", color=(255, 0, 0, 255))
 
 Proven recipe (2026-11-29):

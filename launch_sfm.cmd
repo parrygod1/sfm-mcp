@@ -1,18 +1,21 @@
 @echo off
 rem =====================================================================
-rem  launch_sfm.cmd - launch SFM with the mtt_heavy_test session
-rem  auto-loaded via the official -sfm_loadsession switch.
+rem  launch_sfm.cmd - launch SFM with a session auto-loaded via the
+rem  official -sfm_loadsession switch.
 rem
-rem  Steam must be running. Do NOT launch while another SFM instance
-rem  is up (the bridge binds port 7250 once).
+rem  Machine-agnostic: reads SFM_GAME_DIR / SFM_SESSION from the
+rem  environment (set once per machine, see config.example.py). If those
+rem  are not set, edit the fallback lines below.
 rem
-rem  Alternative (for normal Steam launches): put this in Steam >
-rem  Source Filmmaker > Properties > Set Launch Options:
-rem    -sfm_loadsession "d:\work\sfm-blender\mtt_heavy_test.dmx"
+rem  Do NOT launch while another SFM instance is up (the bridge binds
+rem  port 7250 once).
 rem =====================================================================
 
-set SFM_GAME=D:\Games\Steam\steamapps\common\SourceFilmmaker\game
-set SESSION=d:\work\sfm-blender\mtt_heavy_test.dmx
+if not defined SFM_GAME_DIR set SFM_GAME_DIR=D:\Games\Steam\steamapps\common\SourceFilmmaker\game
+if not defined SFM_SESSION set SFM_SESSION=d:\work\sfm-blender\mtt_heavy_test.dmx
+
+set SFM_GAME=%SFM_GAME_DIR%
+set SESSION=%SFM_SESSION%
 
 tasklist /FI "IMAGENAME eq sfm.exe" 2>nul | find /I "sfm.exe" >nul
 if %ERRORLEVEL%==0 (
@@ -26,5 +29,6 @@ start "" /D "%SFM_GAME%" "%SFM_GAME%\sfm.exe" ^
     -sfm_loadsession "%SESSION%"
 
 echo SFM launching with session: %SESSION%
-echo After it loads: Windows ^> Script Editor ^>
-echo   execfile(r"D:\Work\programming\sfm-mcp\sfm_bridge.py")
+echo After it loads the bridge auto-starts (if the autostart assets
+echo are installed); otherwise use the Script Editor:
+echo   execfile(r"^<MCP_HOME^>\sfm_bridge.py")

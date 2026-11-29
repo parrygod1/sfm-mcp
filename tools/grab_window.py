@@ -21,7 +21,8 @@ import sys
 
 from PIL import ImageGrab
 
-DEFAULT_OUT = r"D:\Work\programming\sfm-mcp\shots\sfwindow.png"
+_HERE = os.path.dirname(os.path.abspath(__file__))
+DEFAULT_OUT = os.path.join(os.path.dirname(_HERE), "shots", "sfwindow.png")
 
 
 def find_sfm_windows():

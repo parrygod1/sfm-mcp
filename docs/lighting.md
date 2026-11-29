@@ -23,7 +23,7 @@ false; `texture` defaults to `effects/gobo_radial`.
 Raw helper form inside SFM's Python:
 
 ```python
-execfile(r"D:\Work\programming\sfm-mcp\tools\light_spawn.py")
+execfile(r"<MCP_HOME>\tools\light_spawn.py")
 spawn_light("my_light", color=(255, 0, 0, 255))
 remove_light("my_light")
 list_lights()
