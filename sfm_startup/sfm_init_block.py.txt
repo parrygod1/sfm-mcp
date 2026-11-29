@@ -1,0 +1,18 @@
+# Append to:
+#   D:\Games\Steam\steamapps\common\SourceFilmmaker\game\usermod\scripts\sfm\sfm_init.py
+#
+# SFM MCP bridge: Autoinit Manager bootstrap.
+# Runs workshop/scripts/sfm/sfm_init_local.py, which executes every mod's
+# scripts/sfm/autoinit/*.py at startup - including our bridge_autorun.py.
+# Remove this block to uninstall.
+
+try:
+    _sfm_autoinit_path = r"D:\Games\Steam\steamapps\common\SourceFilmmaker\game\workshop\scripts\sfm\sfm_init_local.py"
+    exec(open(_sfm_autoinit_path).read(), globals())
+except Exception:
+    import traceback
+    try:
+        print "sfm-mcp: autoinit bootstrap failed -"
+        traceback.print_exc()
+    except Exception:
+        pass

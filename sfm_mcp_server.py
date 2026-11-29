@@ -1,0 +1,424 @@
+"""
+SFM MCP server - v0.1
+=====================
+A Model Context Protocol server that proxies OpenCode (or any MCP client)
+to the JSON-over-TCP bridge running inside Source Filmmaker
+(sfm_bridge.py, loaded via SFM's Script Editor).
+
+Requires Python 3.10+ and the official MCP SDK (v2):  pip install "mcp>=2"
+Run by OpenCode as a local MCP server (see opencode.jsonc in this folder),
+or manually test with:  python sfm_mcp_server.py
+
+The server always starts, even when SFM/the bridge is down. Tool calls then
+return a clear "bridge not reachable" message instead of failing silently.
+"""
+
+import ctypes
+import ctypes.wintypes as wt
+import json
+import os
+import socket
+import subprocess
+import time
+
+from PIL import Image, ImageGrab
+
+from mcp.server.mcpserver import MCPServer
+
+PROJ_SHOTS_DIR = r"D:\Work\programming\sfm-mcp\shots"
+SFM_EXE = (r"D:\Games\Steam\steamapps\common"
+           r"\SourceFilmmaker\game\sfm.exe")
+SFM_GAME_DIR = (r"D:\Games\Steam\steamapps\common"
+                r"\SourceFilmmaker\game")
+DEFAULT_SESSION = r"d:\work\sfm-blender\mtt_heavy_test.dmx"
+
+BRIDGE_HOST = "127.0.0.1"
+BRIDGE_PORT = 7250
+CONNECT_TIMEOUT = 5.0
+REQUEST_TIMEOUT = 130.0  # > bridge main-thread timeout (120s)
+
+INSTRUCTIONS = """\
+Source Filmmaker (SFM) control bridge.
+
+Prerequisites: SFM must be running with a session open and the bridge
+active. It auto-starts at SFM launch if the startup assets are installed;
+otherwise run in SFM's Script Editor:
+    execfile(r"D:\\Work\\programming\\sfm-mcp\\sfm_bridge.py")
+
+Workflow tips:
+- Call `ping` first to confirm the bridge is alive.
+- Call `list_animation_sets` to discover animation sets (they live per
+  shot, not on the movie). Most tools take an optional `anim_set` name
+  (default: first available).
+- Use `list_dags` to discover control/dag names in an animation set,
+  then address them by name.
+- `get_transform` returns LOCAL DME attribute values
+  (valuePosition/valueOrientation), not world-space.
+- `screenshot_window` grabs the visible SFM window via Windows GDI to a PNG.
+  The model-side agent cannot view images; the user must check the file.
+- `spawn_light` / `remove_light` / `list_lights` manage generic lights under
+  the scene's Lights DAG. `spawn_light` creates a selectable light with a
+  fresh animation set; SFM's UI still needs a manual visibility toggle to
+  notice newly added lights.
+- `run_console_command` executes game console commands (cvars etc.).
+- Coordinates are Source engine units; rotations are degrees.
+- `move`/`rotate` key an existing channel's log so the change is durable and
+  renders; value-only writes do not drive the render. Keep shadow-casting
+  lights under 8.
+- Selection-based engine queries can crash SFM (see
+  docs/crash-forensics.md); prefer the element-tree tools.
+- Newly added elements do not refresh SFM's UI automatically; a manual
+  visibility toggle or viewport move is needed.
+- `execute_python` runs arbitrary Python 2.7 INSIDE SFM. It is powerful
+  and can crash or destabilize SFM - prefer the dedicated tools when
+  possible.
+"""
+
+
+def _call(tool, **args):
+    """Send one request to the in-SFM bridge and return its JSON response."""
+    try:
+        s = socket.create_connection((BRIDGE_HOST, BRIDGE_PORT),
+                                     timeout=CONNECT_TIMEOUT)
+    except Exception:
+        raise RuntimeError(
+            "SFM bridge not reachable on %s:%d. Start SFM, open a session, "
+            "then run in SFM's Script Editor: "
+            "execfile(r'D:\\Work\\programming\\sfm-mcp\\sfm_bridge.py')"
+            % (BRIDGE_HOST, BRIDGE_PORT)
+        )
+    try:
+        s.settimeout(REQUEST_TIMEOUT)
+        s.sendall((json.dumps({"tool": tool, "args": args}) + "\n")
+                  .encode("utf-8"))
+        with s.makefile("r") as f:
+            line = f.readline()
+    finally:
+        s.close()
+
+    if not line:
+        raise RuntimeError("bridge closed the connection without a response")
+    try:
+        resp = json.loads(line)
+    except Exception:
+        raise RuntimeError("bridge returned invalid JSON: %r" % line[:500])
+    if not resp.get("ok"):
+        msg = resp.get("error", "unknown bridge error")
+        tb = resp.get("traceback")
+        raise RuntimeError("%s%s" % (msg, ("\n" + tb) if tb else ""))
+    return resp.get("data")
+
+
+def _call_str(tool, **args):
+    """Helper: bridge call -> JSON text (or ERROR text on failure)."""
+    try:
+        return json.dumps(_call(tool, **args), indent=2)
+    except Exception as e:
+        return "ERROR: %s" % e
+
+
+def _find_sfm_window():
+    """Locate the SFM main window, minimized or not.
+
+    Returns (hwnd, title, was_minimized) or None."""
+    user32 = ctypes.windll.user32
+    found = []
+
+    @ctypes.WINFUNCTYPE(ctypes.c_bool, wt.HWND, wt.LPARAM)
+    def enum_proc(hwnd, lparam):
+        length = user32.GetWindowTextLengthW(hwnd)
+        if length > 0 and user32.IsWindowVisible(hwnd):
+            buf = ctypes.create_unicode_buffer(length + 1)
+            user32.GetWindowTextW(hwnd, buf, length + 1)
+            # SFM's main window ends with "Source Filmmaker [Beta]";
+            # exclude other apps that merely mention SFM (e.g. the
+            # OpenCode window running this project's session).
+            if ("Source Filmmaker [Beta]" in buf.value and
+                    "OpenCode" not in buf.value):
+                found.append((hwnd, buf.value,
+                              bool(user32.IsIconic(hwnd))))
+        return True
+
+    user32.EnumWindows(enum_proc, 0)
+    best = None
+    for hwnd, title, iconic in found:
+        rect = wt.RECT()
+        user32.GetWindowRect(hwnd, ctypes.byref(rect))
+        # minimized windows report the -32000 sentinel; area is only
+        # used for ranking - validity is re-checked after restore
+        area = max(0, rect.right - rect.left) * \
+            max(0, rect.bottom - rect.top)
+        if best is None or area > best[0]:
+            best = (area, hwnd, title, iconic)
+    if best is None:
+        return None
+    return (best[1], best[2], bool(best[3]))
+
+
+mcp = MCPServer("sfm", instructions=INSTRUCTIONS, version="0.1.0")
+
+
+@mcp.tool()
+def screenshot_window(path: str = "") -> str:
+    """Windows-level (GDI) screenshot of the SFM window - captures the
+    CURRENT frame on screen. If SFM is minimized it is restored for
+    the capture and re-minimized afterwards; if it is merely unfocused
+    it is brought to front first. In-source captures were removed: Qt
+    grabWidget returns stale D3D content, and the engine 'screenshot'
+    command captures something else entirely (user-verified). Default
+    saves under D:/Work/programming/sfm-mcp/shots/."""
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)
+    except Exception:
+        pass
+    user32 = ctypes.windll.user32
+    try:
+        found = _find_sfm_window()
+    except Exception as e:
+        return "ERROR: window lookup failed: %s" % e
+    if not found:
+        return ("ERROR: no 'Source Filmmaker [Beta]' window found "
+                "(not even minimized)")
+    hwnd, title, was_min = found
+    SW_RESTORE, SW_MINIMIZE = 9, 6
+    if was_min:
+        try:
+            user32.ShowWindow(hwnd, SW_RESTORE)
+        except Exception:
+            pass
+    try:
+        user32.SetForegroundWindow(hwnd)
+    except Exception:
+        pass
+    if was_min:
+        time.sleep(0.8)  # let the restored window repaint a frame
+    try:
+        rect = wt.RECT()
+        user32.GetWindowRect(hwnd, ctypes.byref(rect))
+        if rect.right - rect.left < 50 or rect.bottom - rect.top < 50:
+            return ("ERROR: window rect invalid after restore - raise "
+                    "SFM manually and retry")
+        bbox = (max(0, rect.left), max(0, rect.top),
+                rect.right, rect.bottom)
+        out = path or os.path.join(
+            PROJ_SHOTS_DIR, "window_%d.png" % int(time.time()))
+        d = os.path.dirname(out)
+        if d and not os.path.isdir(d):
+            os.makedirs(d)
+        img = ImageGrab.grab(bbox=bbox)
+        img.save(out)
+    except Exception as e:
+        return "ERROR: grab failed: %s" % e
+    finally:
+        if was_min:
+            try:
+                user32.ShowWindow(hwnd, SW_MINIMIZE)
+            except Exception:
+                pass
+    return json.dumps({"path": out, "size": list(img.size),
+                       "window": title[:80],
+                       "was_minimized": was_min}, indent=2)
+
+
+@mcp.tool()
+def ping() -> str:
+    """Check that the SFM bridge is alive. Returns SFM version and whether a
+    document/session is open. Call this first."""
+    return _call_str("ping")
+
+
+@mcp.tool()
+def session_info() -> str:
+    """Get session state: fps, head time, current shot, shot list, current
+    animation set name, timeline mode."""
+    return _call_str("session_info")
+
+
+@mcp.tool()
+def list_animation_sets() -> str:
+    """List animation sets across all shots (name, type, shot). Animation
+    sets live per-shot in this SFM build - the movie-level array is empty."""
+    return _call_str("list_animation_sets")
+
+
+@mcp.tool()
+def list_dags(anim_set: str = "", limit: int = 250) -> str:
+    """List controls/dags in an animation set, with names and types.
+    anim_set: optional name (default: first available set). Includes flex
+    controls, transform controls, and game-model bone dags."""
+    return _call_str("list_dags", anim_set=anim_set or None, limit=limit)
+
+
+@mcp.tool()
+def find_dag(name: str, anim_set: str = "") -> str:
+    """Look up one control/dag by name within an animation set; returns
+    name/type/kind or null."""
+    return _call_str("find_dag", name=name, anim_set=anim_set or None)
+
+
+@mcp.tool()
+def select(names: list[str], anim_set: str = "",
+           clear_first: bool = True) -> str:
+    """Select control/dag elements by name. clear_first replaces the
+    selection. Prefer transform controls over raw bone dags (crash-safety,
+    see docs/crash-forensics.md)."""
+    return _call_str("select", names=names, anim_set=anim_set or None,
+                     clear_first=clear_first)
+
+
+@mcp.tool()
+def get_selection() -> str:
+    """Return the currently selected dag nodes."""
+    return _call_str("get_selection")
+
+
+@mcp.tool()
+def get_transform(name: str, anim_set: str = "") -> str:
+    """Read LOCAL position/orientation of a named control/dag from DME
+    attribute data (safe path; world-space reads are currently
+    unavailable - see docs/crash-forensics.md)."""
+    return _call_str("get_transform", name=name, anim_set=anim_set or None)
+
+
+@mcp.tool()
+def move(name: str, x: float, y: float, z: float, anim_set: str = "",
+         relative: bool = True, space: str = "",
+         ref_object: str = "") -> str:
+    """Move a transform control via an undo-guarded DME write (Ctrl+Z
+    works in SFM). relative=True offsets the local valuePosition.
+    space/ref_object accepted but ignored (the sfm command layer
+    silently no-ops headlessly - see CRASH doc)."""
+    return _call_str("move", name=name, x=x, y=y, z=z,
+                     anim_set=anim_set or None, relative=relative,
+                     space=space or None, ref_object=ref_object or None)
+
+
+@mcp.tool()
+def rotate(name: str, pitch: float, yaw: float, roll: float,
+           anim_set: str = "", relative: bool = True, space: str = "",
+           ref_object: str = "") -> str:
+    """Rotate a transform control via an undo-guarded DME write
+    (degrees; relative composes onto the current quaternion)."""
+    return _call_str("rotate", name=name, pitch=pitch, yaw=yaw, roll=roll,
+                     anim_set=anim_set or None, relative=relative,
+                     space=space or None, ref_object=ref_object or None)
+
+
+@mcp.tool()
+def run_console_command(command: str) -> str:
+    """Execute a game console command inside SFM (e.g. cvar changes like
+    'r_maxdlights 32')."""
+    return _call_str("run_console_command", command=command)
+
+
+@mcp.tool()
+def set_head_time(frames: float | None = None, seconds: float | None = None) -> str:
+    """Move the playhead to an absolute time, in shot-relative frames or
+    seconds."""
+    return _call_str("set_head_time", frames=frames, seconds=seconds)
+
+
+@mcp.tool()
+def refresh_frame() -> str:
+    """Pump SFM's event loop and render one frame (forces a UI refresh)."""
+    return _call_str("refresh_frame")
+
+
+@mcp.tool()
+def set_flex(name: str, value: float, anim_set: str = "",
+             undoable: bool = True) -> str:
+    """Set a face flex (or any float value control) to a value (0..1 for
+    flexes). Keyed flexes are keyed in their existing channel log
+    (durable); channel-less flexes take a guarded direct value write
+    that renders immediately (live-proven on the heavy). Ctrl+Z-able."""
+    return _call_str("set_flex", name=name, value=value,
+                     anim_set=anim_set or None, undoable=undoable)
+
+
+@mcp.tool()
+def get_flex(name: str, anim_set: str = "") -> str:
+    """Read a flex/value control: current value, whether it is channel-
+    driven, and its key count."""
+    return _call_str("get_flex", name=name, anim_set=anim_set or None)
+
+
+@mcp.tool()
+def launch_sfm(session: str = "") -> str:
+    """Launch SFM directly with -sfm_loadsession to auto-load a session
+    (default: d:/work/sfm-blender/mtt_heavy_test.dmx). Steam must be
+    running. Refuses to launch if SFM is already up (the bridge binds
+    port 7250 once). The agent must ask the user for approval before
+    calling this (standing rule)."""
+    if not os.path.isfile(SFM_EXE):
+        return "ERROR: sfm.exe not found: %s" % SFM_EXE
+    sess = session or DEFAULT_SESSION
+    if not os.path.isfile(sess):
+        return "ERROR: session file not found: %s" % sess
+    try:
+        out = subprocess.run(
+            ["tasklist", "/FI", "IMAGENAME eq sfm.exe"],
+            capture_output=True, text=True, timeout=10).stdout
+    except Exception as e:
+        return "ERROR: process check failed: %s" % e
+    if "sfm.exe" in out.lower():
+        return ("ERROR: SFM is already running - close it first "
+                "(the bridge binds port 7250 once).")
+    args = [SFM_EXE, "-useqtport", "-tools", "-dev", "-sw",
+            "+mat_hdr_level", "3", "+mat_queue_mode", "0", "-insecure",
+            "-sfm_loadsession", sess]
+    try:
+        proc = subprocess.Popen(args, cwd=SFM_GAME_DIR)
+    except Exception as e:
+        return "ERROR: launch failed: %s" % e
+    return json.dumps({
+        "launched": True,
+        "pid": proc.pid,
+        "session": sess,
+        "note": "wait for full load, then Windows > Script Editor > "
+                "execfile(r'D:\\Work\\programming\\sfm-mcp"
+                "\\sfm_bridge.py') to start the bridge",
+    }, indent=2)
+
+
+@mcp.tool()
+def spawn_light(name: str, color: str = "255,0,0,255", position: str = "",
+                target: str = "148,344,196", distance: float = 100.0,
+                intensity: float = 500.0, casts_shadows: bool = True,
+                uberlight: bool = False,
+                texture: str = "effects/gobo_radial") -> str:
+    """Spawn a selectable light under the scene's Lights DAG.
+
+    color/position/target are comma-separated numbers (RGB[A] and XYZ).
+    Empty position uses target + (distance, 0, distance*0.5). Creates a fresh
+    anim set with a transform control. Manual visibility toggle still needed
+    to refresh SFM's UI.
+    """
+    return _call_str(
+        "spawn_light", name=name, color=color, position=position,
+        target=target, distance=distance, intensity=intensity,
+        casts_shadows=casts_shadows, uberlight=uberlight, texture=texture)
+
+
+@mcp.tool()
+def remove_light(name: str) -> str:
+    """Remove a spawned light and its animation set by name."""
+    return _call_str("remove_light", name=name)
+
+
+@mcp.tool()
+def list_lights() -> str:
+    """List the children of the scene's Lights DAG."""
+    return _call_str("list_lights")
+
+
+@mcp.tool()
+def execute_python(code: str) -> str:
+    """Run arbitrary Python 2.7 code inside SFM (full access to sfm, sfmApp,
+    vs, PySide). Assign to `result` to return its repr. print() goes to SFM's
+    Script Editor console. Powerful - can destabilize SFM; prefer dedicated
+    tools where possible."""
+    return _call_str("execute_python", code=code)
+
+
+if __name__ == "__main__":
+    mcp.run()  # stdio transport

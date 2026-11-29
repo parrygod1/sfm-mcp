@@ -1,0 +1,12 @@
+# Python
+__pycache__/
+*.py[cod]
+
+# Runtime output
+logs/
+shots/*.png
+shots/*.jpg
+
+# Crash dumps
+*.mdmp
+*.dmp

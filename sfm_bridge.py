@@ -1,0 +1,1034 @@
+# -*- coding: utf-8 -*-
+"""
+SFM MCP bridge - v0.1
+====================
+Runs INSIDE Source Filmmaker's embedded Python 2.7 and exposes a tiny
+JSON-over-TCP tool API on 127.0.0.1 that the MCP server (sfm_mcp_server.py,
+a separate Python 3 process) proxies to OpenCode.
+
+Nothing is written into the SFM install. Load it from the Script Editor:
+
+    execfile(r"D:\\Work\\programming\\sfm-mcp\\sfm_bridge.py")
+
+Design notes
+------------
+* All sfm/vs calls MUST happen on the main thread. Socket handling runs in
+  background threads; a PySide QTimer pumps a work queue on the main thread.
+* Every call is wrapped: a failing tool returns {"ok": false, ...} instead of
+  killing the bridge.
+* Python 2.7 only. No f-strings, no Py3 syntax.
+
+Verified API references (against this SFM install's own wrappers):
+  - sfm.FindDag / Move / Rotate / SelectDag / SelectAll / PushSelection /
+    PopSelection / FirstSelectedDag / NextSelectedDag / ClearSelection
+    (usages confirmed in game/sdktools/python/global/lib/site-packages/sfm/sfmUtils.py)
+  - sfmApp.* per Pte Jack's SFM Python Reference Guide (help() dump)
+  - vs.dmeutils: CDmAnimUtils.GetDagPosition/GetDagRotation(dagList, space),
+    CUtlVectorDag.AddToTail(dag), TS_WORLD_SPACE / TS_LOCAL_SPACE
+  - vs.datamodel.CDmElement: GetName(), GetTypeString()
+  - vs.mathlib: Vector/QAngle expose .x/.y/.z
+"""
+
+from __future__ import print_function
+
+import json
+import math
+import os
+import Queue
+import socket
+import SocketServer
+import sys
+import threading
+import time
+import traceback
+
+import __builtin__
+
+import sfm
+import sfmApp
+
+from PySide import QtCore, QtGui
+
+try:
+    import sfmUtils
+except Exception:
+    sfmUtils = None
+
+try:
+    import vs
+    from vs import dmeutils
+    from vs.dmeutils import CDmAnimUtils, CUtlVectorDag, TS_WORLD_SPACE, TS_LOCAL_SPACE
+except Exception:
+    vs = None
+    dmeutils = None
+    CDmAnimUtils = None
+    CUtlVectorDag = None
+    TS_WORLD_SPACE = None
+    TS_LOCAL_SPACE = None
+
+try:
+    from vs.mathlib import Vector, QAngle, Quaternion, AngleQuaternion
+    from vs import DmeTime_t
+except Exception:
+    Vector = None
+    QAngle = None
+    Quaternion = None
+    AngleQuaternion = None
+
+    class DmeTime_t(object):  # placeholder; tools raise if unavailable
+        def __init__(self, *args):
+            raise RuntimeError("vs DmeTime_t unavailable")
+
+# ---------------------------------------------------------------------------
+# Config
+# ---------------------------------------------------------------------------
+HOST = "127.0.0.1"
+PORT = 7250
+POLL_MS = 20            # QTimer interval that pumps the work queue
+REQUEST_TIMEOUT = 120.0  # seconds a socket thread waits for the main thread
+
+SHOT_DIR = r"D:\Work\programming\sfm-mcp\shots"
+LOG_PATH = r"D:\Work\programming\sfm-mcp\logs\bridge.log"
+
+
+def _blog(msg):
+    """Stage logging for bridge startup; failures are then diagnosable
+    offline via logs/bridge.log even when no live channel exists."""
+    try:
+        d = os.path.dirname(LOG_PATH)
+        if not os.path.isdir(d):
+            os.makedirs(d)
+        with open(LOG_PATH, "a") as f:
+            f.write("%s %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), msg))
+    except Exception:
+        pass
+
+# ---------------------------------------------------------------------------
+# Globals kept alive for the lifetime of SFM.
+# v0.1.1: state lives on __builtin__ (not module globals) so the bridge can
+# be started by the startup autorun (its own namespace) and hot-reloaded
+# from the Script Editor console (a different namespace) interchangeably.
+# Re-executing this file stops the previous instance and starts a new one.
+# ---------------------------------------------------------------------------
+_WORK = Queue.Queue()
+_PREV_TIMER = getattr(__builtin__, "_SFM_MCP_TIMER", None)
+_PREV_SERVER = getattr(__builtin__, "_SFM_MCP_SERVER", None)
+_TIMER = None
+_SERVER = None
+_SHOT_COUNTER = getattr(__builtin__, "_SFM_MCP_SHOT_COUNTER", 0)
+
+
+def _bb_set(name, value):
+    setattr(__builtin__, name, value)
+
+
+def _with_undo(desc, fn, undoable=True):
+    """Run fn() inside a proper DME undo scope. Returns fn()'s result.
+
+    Live-learned (crash #3, 2026-11-29): DME mutations from Python must
+    occur while an undo scope object exists - an unguarded attribute
+    write hits the undo system assert ("error in the undo system").
+    Valve's own idiom (vsUtils.noUndo(), cleanEmptyControls.py) holds
+    the guard object alive for the duration of the mutations; the scope
+    ends when the guard object is destroyed. We never call Release()/
+    Abort() explicitly - the SWIG destructor releases exactly once.
+
+    undoable=True  -> vs.CUndoScopeGuard(desc): the mutation lands on
+                      SFM's undo stack and the user can Ctrl+Z it.
+    undoable=False -> vs.CDisableUndoScopeGuard(): no undo entry.
+    """
+    if vs is None:
+        raise RuntimeError("vs module unavailable")
+    if undoable:
+        guard = vs.CUndoScopeGuard(str(desc))
+    else:
+        guard = vs.CDisableUndoScopeGuard()
+    try:
+        return fn()
+    finally:
+        del guard
+
+
+# ---------------------------------------------------------------------------
+# Serialization helpers
+# ---------------------------------------------------------------------------
+def to_jsonable(v, depth=0):
+    """Best-effort conversion of a returned value into JSON-safe data."""
+    if depth > 6:
+        return repr(v)
+    if v is None or isinstance(v, bool) or isinstance(v, (int, float)):
+        return v
+    if isinstance(v, basestring):
+        return v
+    if isinstance(v, (list, tuple)):
+        return [to_jsonable(x, depth + 1) for x in v]
+    if isinstance(v, dict):
+        return {str(k): to_jsonable(x, depth + 1) for k, x in v.items()}
+    # Vector / QAngle / Quaternion-like SWIG classes.
+    # v0.1.1 guard: SWIG __getattr__ can raise TypeError (not just
+    # AttributeError) on some wrappers, which escapes hasattr() in
+    # Python 2 and kills serialization (seen with set_head_time).
+    try:
+        has_xyz = all(hasattr(v, a) for a in ("x", "y", "z"))
+    except Exception:
+        has_xyz = False
+    if has_xyz:
+        try:
+            out = {"x": v.x, "y": v.y, "z": v.z}
+            if hasattr(v, "w"):
+                out["w"] = v.w
+            return out
+        except Exception:
+            return repr(v)
+    return repr(v)
+
+
+def _name_or_none(el):
+    try:
+        return None if el is None else el.GetName()
+    except Exception:
+        return None
+
+
+def _type_or_none(el):
+    try:
+        return None if el is None else el.GetTypeString()
+    except Exception:
+        return None
+
+
+def _dag_info(dag):
+    info = {}
+    info["name"] = _name_or_none(dag)
+    t = _type_or_none(dag)
+    if t:
+        info["type"] = t
+    return info
+
+
+def _iter_selection():
+    """Iterate the current selection without mutating it.
+
+    FirstSelectedDag/NextSelectedDag termination semantics are not fully
+    documented, so iteration is capped and exception-terminated defensively.
+    """
+    out = []
+    try:
+        dag = sfm.FirstSelectedDag()
+    except Exception:
+        dag = None
+    while dag is not None and len(out) < 10000:
+        out.append(dag)
+        try:
+            dag = sfm.NextSelectedDag()
+        except Exception:
+            break
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Tools (all run on the main thread via the QTimer pump)
+# ---------------------------------------------------------------------------
+def t_ping():
+    return {
+        "bridge": "sfm-mcp v0.1.1",
+        "sfm_version": sfmApp.Version(),
+        "has_document": bool(sfmApp.HasDocument()),
+        "vs_available": vs is not None,
+    }
+
+
+def t_session_info():
+    info = {
+        "sfm_version": sfmApp.Version(),
+        "has_document": bool(sfmApp.HasDocument()),
+    }
+    if not info["has_document"]:
+        return info
+
+    def safe(key, fn):
+        try:
+            info[key] = fn()
+        except Exception as e:
+            info[key] = "error: %s" % e
+
+    safe("fps", lambda: sfmApp.GetFramesPerSecond())
+    safe("head_time_frames", lambda: sfmApp.GetHeadTimeInFrames())
+    safe("head_time_seconds", lambda: sfmApp.GetHeadTimeInSeconds())
+    safe("timeline_mode", lambda: sfmApp.GetNameForTimelineMode(sfmApp.GetTimelineMode()))
+    safe("movie_name", lambda: _name_or_none(sfmApp.GetMovie()))
+    safe("current_shot", lambda: _name_or_none(sfmApp.GetShotAtCurrentTime()))
+    safe("shots", lambda: [
+        {"name": _name_or_none(s), "type": _type_or_none(s)}
+        for s in (sfmApp.GetShots() or [])
+    ])
+    safe("current_animation_set", lambda: _name_or_none(sfm.GetCurrentAnimationSet()))
+    return info
+
+
+# ---------------------------------------------------------------------------
+# v0.1.1: animation-set resolution via the element tree.
+#
+# Live-tested facts this code is built on:
+#   * Animation sets live per-SHOT: shot.GetAttribute('animationSets')
+#     (the movie-level array is always empty in a fresh session).
+#   * Element attributes are exposed as Python properties per Valve's
+#     own sfmUtils idiom: animSet.controls, animSet.gameModel,
+#     dag.children (iterable, Count()-able).
+#   * animSet.gameModel (DmeGameModel) IS the root dag of the model.
+#   * sfm.FindDag() returns None without a UI-current animation set,
+#     so name resolution must go through the element tree.
+#   * SelectAll()/FirstSelectedDag() only see the UI-selected animation
+#     set, so the old SelectAll-based list_dags was unusable.
+#   * CUtlVectorDag.AddToTail() rejects elements from other vs.* SWIG
+#     modules entirely (cross-module typemap mismatch) - the
+#     CDmAnimUtils route is a dead end from Python.
+# ---------------------------------------------------------------------------
+
+def _get_anim_sets():
+    """All animation sets across shots: [(shot_name, set_name, element)]."""
+    out = []
+    for sh in (sfmApp.GetShots() or []):
+        try:
+            sets_attr = sh.GetAttribute("animationSets")
+            sets = sets_attr.GetValue()
+            if not isinstance(sets, list):
+                sets = [sets_attr[i] for i in range(len(sets_attr))]
+            for s in sets:
+                out.append((sh.GetName(), s.GetName(), s))
+        except Exception:
+            continue
+    return out
+
+
+def _resolve_anim_set(name=None):
+    """Pick an animation set by name, else the first available."""
+    all_sets = _get_anim_sets()
+    if not all_sets:
+        raise RuntimeError("no animation sets in any shot of this session")
+    if name is None:
+        return all_sets[0][2]
+    for _shot, sname, s in all_sets:
+        if sname == str(name):
+            return s
+    raise ValueError("animation set not found: %s (available: %s)" %
+                     (name, ", ".join(sname for _q, sname, _s in all_sets)))
+
+
+def _find_element_by_name(anim_set_el, name):
+    """Resolve a name within one animation set.
+
+    Search order: flat controls list, the gameModel root, gameModel
+    children (bone dags). Returns (element, kind) or (None, None).
+    """
+    name = str(name)
+    try:
+        for c in anim_set_el.controls:
+            if c.GetName() == name:
+                return c, "control"
+    except Exception:
+        pass
+    try:
+        gm = anim_set_el.gameModel
+        if gm is not None:
+            if gm.GetName() == name:
+                return gm, "game_model"
+            for k in gm.children:
+                if k.GetName() == name:
+                    return k, "dag"
+    except Exception:
+        pass
+    return None, None
+
+
+def t_list_animation_sets():
+    return [
+        {"shot": shot, "name": sname, "type": s.GetTypeString()}
+        for shot, sname, s in _get_anim_sets()
+    ]
+
+
+def t_list_dags(anim_set=None, limit=250):
+    """List controls/dags of an animation set via element-tree walk."""
+    limit = int(limit)
+    target = _resolve_anim_set(anim_set)
+    entries = []
+    try:
+        for c in target.controls:
+            entries.append(_dag_info(c))
+    except Exception as e:
+        entries.append({"error": "controls walk: %s" % e})
+    try:
+        gm = target.gameModel
+        if gm is not None:
+            for k in gm.children:
+                info = _dag_info(k)
+                info["game_model_child"] = True
+                entries.append(info)
+    except Exception:
+        pass
+    total = len(entries)
+    return {"animation_set": target.GetName(), "total": total,
+            "returned": min(total, limit), "dags": entries[:limit]}
+
+
+def t_find_dag(name, anim_set=None):
+    target = _resolve_anim_set(anim_set)
+    el, kind = _find_element_by_name(target, name)
+    if el is None:
+        return None
+    info = _dag_info(el)
+    info["kind"] = kind
+    return info
+
+
+def t_select(names, anim_set=None, clear_first=True):
+    """Select control/dag elements by name.
+
+    Live-tested: SelectDag on transform CONTROLS is safe. SelectDag on raw
+    bone dags + sfm.GetPosition() is a crash suspect (see
+    docs/crash-forensics.md) - prefer control names.
+    """
+    target = _resolve_anim_set(anim_set)
+    if isinstance(names, basestring):
+        names = [names]
+    missing = []
+    els = []
+    kinds = []
+    for n in names:
+        el, kind = _find_element_by_name(target, n)
+        if el is None:
+            missing.append(str(n))
+        else:
+            els.append(el)
+            kinds.append(kind)
+    if missing:
+        raise ValueError("dag(s) not found in animation set '%s': %s" %
+                         (target.GetName(), ", ".join(missing)))
+    if clear_first:
+        sfm.ClearSelection()
+    for el in els:
+        sfm.SelectDag(el)
+    return {"selected": len(els), "names": [str(n) for n in names],
+            "kinds": kinds}
+
+
+def t_get_selection():
+    sel = _iter_selection()
+    return {
+        "count": len(sel),
+        "dags": [_dag_info(d) for d in sel],
+    }
+
+
+def _read_vec_attr(el, attr):
+    """Read a Vector-ish attribute defensively; never raises."""
+    try:
+        if not el.HasAttribute(attr):
+            return None
+        v = getattr(el, attr)
+        if v is None:
+            return None
+        # element attr proxies can hand back a CDmAttribute; unwrap it
+        if not all(hasattr(v, a) for a in ("x", "y", "z")):
+            if hasattr(v, "GetValue"):
+                v = v.GetValue()
+        if all(hasattr(v, a) for a in ("x", "y", "z")):
+            return {"x": v.x, "y": v.y, "z": v.z}
+        return repr(v)
+    except Exception as e:
+        return "error: %s" % e
+
+
+def t_get_transform(name, anim_set=None):
+    """Read LOCAL position/orientation of a named control from DME data.
+
+    v0.1.1: reads attribute data only (valuePosition/valueOrientation).
+    World-space reads are unavailable: CDmAnimUtils rejects cross-module
+    SWIG wrappers, and selection-based sfm.GetPosition() is a crash
+    suspect (docs/crash-forensics.md). Bone dags may return nulls.
+    """
+    target = _resolve_anim_set(anim_set)
+    el, kind = _find_element_by_name(target, name)
+    if el is None:
+        raise ValueError("not found in animation set '%s': %s" %
+                         (target.GetName(), name))
+    out = {"name": str(name), "type": el.GetTypeString(), "kind": kind}
+    out["position"] = _read_vec_attr(el, "valuePosition")
+    if out["position"] is None:
+        out["position"] = _read_vec_attr(el, "position")
+    out["orientation"] = _read_vec_attr(el, "valueOrientation")
+    if out["orientation"] is None:
+        out["orientation"] = _read_vec_attr(el, "orientation")
+    return out
+
+
+def _quat_mul(a, b):
+    """Hamilton product a*b on vs Quaternions (pure Python)."""
+    ax, ay, az, aw = a.x, a.y, a.z, a.w
+    bx, by, bz, bw = b.x, b.y, b.z, b.w
+    out = Quaternion()
+    out.x = aw * bx + ax * bw + ay * bz - az * by
+    out.y = aw * by - ax * bz + ay * bw + az * bx
+    out.z = aw * bz + ax * by - ay * bx + az * bw
+    out.w = aw * bw - ax * bx - ay * by - az * bz
+    return out
+
+
+def _current_shot():
+    shots = sfmApp.GetShots() or []
+    return shots[0] if shots else None
+
+
+def _find_dag_recursive(root, name, depth=0):
+    """Recursive dag lookup in the gameModel tree (bones are nested)."""
+    if root is None or depth > 14:
+        return None
+    try:
+        if root.GetName() == str(name):
+            return root
+        kids = root.children
+    except Exception:
+        return None
+    for k in kids:
+        r = _find_dag_recursive(k, name, depth + 1)
+        if r is not None:
+            return r
+    return None
+
+
+def _head_time_t():
+    """Current playhead in DME time units.
+
+    Live-learned from the SFM TweenMachine (workshop animation tools):
+    DmeTime_t takes SECONDS - (1/fps) * frames - and the shot's frame 0
+    sits at DmeTime_t(5.0). Prefer channel.GetCurrentTime() where a
+    channel is available; it is the time the evaluation system itself
+    uses."""
+    fps = sfmApp.GetFramesPerSecond()
+    frames = sfmApp.GetHeadTimeInFrames()
+    return DmeTime_t((1.0 / fps) * frames + 5.0)
+
+
+def t_move(name, x, y, z, anim_set=None, relative=True, space=None,
+           ref_object=None, undoable=True):
+    """Move a target via its proven render-driving path.
+
+    v0.3.3 semantics (both paths live-proven):
+      * transform CONTROLS with an existing positionChannel -> key the
+        channel log at channel.GetCurrentTime() (camera-proven).
+      * DAGs/bones from the gameModel tree (recursive lookup) ->
+        guarded dag.SetAbsPosition (bip_head-proven: +30z moved the
+        render, no crash, no channel creation, rig does not fight it).
+    relative=True offsets from the current value/abs position.
+    Undo-guarded (Ctrl+Z in SFM). space/ref_object accepted, ignored.
+    """
+    target = _resolve_anim_set(anim_set)
+    shot = _current_shot()
+    if shot is None:
+        raise RuntimeError("no shots in this session")
+    el, kind = _find_element_by_name(target, name)
+    ch = None
+    if kind == "control":
+        try:
+            if el.HasAttribute("positionChannel"):
+                ch = el.positionChannel
+        except Exception:
+            ch = None
+    if ch is not None:
+        log = ch.GetLog()
+        t_now = ch.GetCurrentTime()
+        cur = log.GetValue(t_now)
+        curv = [cur.x, cur.y, cur.z]
+        mode = "channel"
+    else:
+        dag = None
+        if kind in ("game_model", "dag"):
+            dag = _find_dag_recursive(el, str(name))
+        if dag is None:
+            try:
+                dag = _find_dag_recursive(target.gameModel, str(name))
+            except Exception:
+                dag = None
+        if dag is None or not hasattr(dag, "SetAbsPosition"):
+            raise ValueError(
+                "no positionChannel and no dag named '%s' in animation "
+                "set '%s'" % (name, target.GetName()))
+        mode = "dag"
+        p = dag.GetAbsPosition()
+        curv = [p.x, p.y, p.z]
+
+    def _do_write():
+        if relative:
+            nx = curv[0] + float(x)
+            ny = curv[1] + float(y)
+            nz = curv[2] + float(z)
+        else:
+            nx, ny, nz = float(x), float(y), float(z)
+        if mode == "channel":
+            log.SetKey(t_now, Vector(nx, ny, nz))
+        else:
+            # v0.3.3: direct dag-level absolute-position write -
+            # live-proven on bip_head (+30z: render moved, no crash,
+            # no channel creation, rig operators do not fight it).
+            dag.SetAbsPosition(Vector(nx, ny, nz))
+        # TweenMachine realtime refresh idiom
+        sfmApp.SetHeadTimeInFrames(sfmApp.GetHeadTimeInFrames())
+        return {"moved": str(name), "kind": kind,
+                "path": ("existing control channel" if mode == "channel"
+                         else "dag abs position"),
+                "position": {"x": nx, "y": ny, "z": nz},
+                "relative": bool(relative), "undoable": bool(undoable)}
+
+    return _with_undo("sfm-mcp: move %s" % name, _do_write, undoable)
+
+
+def t_rotate(name, pitch, yaw, roll, anim_set=None, relative=True,
+             space=None, ref_object=None, undoable=True):
+    """Rotate a target via its proven render-driving path (degrees).
+
+    v0.3.3: existing orientationChannel -> key its log at
+    GetCurrentTime(); DAGs -> guarded dag.SetAbsOrientation
+    (relative composes q_delta * q_cur). Undo-guarded."""
+    target = _resolve_anim_set(anim_set)
+    shot = _current_shot()
+    if shot is None:
+        raise RuntimeError("no shots in this session")
+    if Quaternion is None or AngleQuaternion is None or QAngle is None:
+        raise RuntimeError("vs.mathlib unavailable")
+    el, kind = _find_element_by_name(target, name)
+    ch = None
+    if kind == "control":
+        try:
+            if el.HasAttribute("orientationChannel"):
+                ch = el.orientationChannel
+        except Exception:
+            ch = None
+    if ch is not None:
+        log = ch.GetLog()
+        t_now = ch.GetCurrentTime()
+        curq = log.GetValue(t_now)
+        mode = "channel"
+    else:
+        dag = None
+        if kind in ("game_model", "dag"):
+            dag = _find_dag_recursive(el, str(name))
+        if dag is None:
+            try:
+                dag = _find_dag_recursive(target.gameModel, str(name))
+            except Exception:
+                dag = None
+        if dag is None or not hasattr(dag, "SetAbsOrientation"):
+            raise ValueError(
+                "no orientationChannel and no dag named '%s' in "
+                "animation set '%s'" % (name, target.GetName()))
+        mode = "dag"
+        curq = dag.GetAbsOrientation()
+
+    def _do_write():
+        qd = Quaternion()
+        AngleQuaternion(QAngle(float(pitch), float(yaw), float(roll)), qd)
+        if relative:
+            q = _quat_mul(qd, curq)
+        else:
+            q = qd
+        if mode == "channel":
+            log.SetKey(t_now, q)
+        else:
+            # v0.3.3: direct dag-level absolute-orientation write
+            dag.SetAbsOrientation(q)
+        # TweenMachine realtime refresh idiom
+        sfmApp.SetHeadTimeInFrames(sfmApp.GetHeadTimeInFrames())
+        return {"rotated": str(name), "kind": kind,
+                "path": ("existing control channel" if mode == "channel"
+                         else "dag abs orientation"),
+                "pitch": float(pitch), "yaw": float(yaw),
+                "roll": float(roll), "relative": bool(relative),
+                "undoable": bool(undoable)}
+
+    return _with_undo("sfm-mcp: rotate %s" % name, _do_write, undoable)
+
+
+def t_run_console_command(command):
+    """Execute a game/console command, e.g. cvars like r_maxdlights."""
+    sfmApp.ExecuteGameCommand(str(command))
+    return {"executed": str(command)}
+
+
+def t_set_head_time(frames=None, seconds=None):
+    # v0.1.1: SetHeadTimeInFrames takes an int (float raised
+    # "integer argument expected" in live testing).
+    if frames is not None:
+        sfmApp.SetHeadTimeInFrames(int(frames))
+    elif seconds is not None:
+        sfmApp.SetHeadTimeInSeconds(float(seconds))
+    else:
+        raise ValueError("frames or seconds is required")
+    return {
+        "head_time_frames": sfmApp.GetHeadTimeInFrames(),
+        "head_time_seconds": sfmApp.GetHeadTimeInSeconds(),
+    }
+
+
+def t_refresh_frame():
+    """Pump the Qt event loop and render one frame (sfmApp.ProcessEvents)."""
+    sfmApp.ProcessEvents()
+    return {"ok": True}
+
+
+def t_execute_python(code):
+    """Run arbitrary Python 2.7 inside SFM.
+
+    Assign a value to `result` in your code to get it returned (as repr).
+    print() output goes to the Script Editor console, not the response.
+    """
+    ns = {
+        "sfm": sfm, "sfmApp": sfmApp, "sfmUtils": sfmUtils,
+        "vs": vs, "dmeutils": dmeutils,
+        "QtGui": QtGui, "QtCore": QtCore,
+        "os": os, "sys": sys, "json": json, "math": math,
+    }
+    exec code in ns
+    has_result = "result" in ns
+    return {
+        "has_result": has_result,
+        "result_repr": repr(ns["result"]) if has_result else None,
+    }
+
+
+def t_set_flex(name, value, anim_set=None, undoable=True):
+    """Set a face flex control to a value.
+
+    v0.4.1 (corrected after live eyeball verification 2026-11-29):
+      * flex controls WITH a channel -> key the existing DmeFloatLog
+        at channel.GetCurrentTime() - DURABLE + RENDERS (JawD/multi_*
+        proven).
+      * STEREO flexes (rightvaluechannel/leftvaluechannel) -> key BOTH
+        channels at the same time - the render drivers for 24 heavy
+        flexes (Smile, CloseLid, brows, squints... proven by the
+        extreme-face test: 27.9% pixel change).
+      * channel-less flexes -> guarded direct value write. NOTE:
+        data-only - it does NOT drive the render (the gameModel
+        evaluates channels, not control value caches; the earlier
+        'renders' claim was a HUD-noise false positive).
+    Undo-guarded (Ctrl+Z in SFM); realtime refresh included.
+    """
+    target = _resolve_anim_set(anim_set)
+    el, kind = _find_element_by_name(target, name)
+    if el is None:
+        raise ValueError("not found in animation set '%s': %s" %
+                         (target.GetName(), name))
+    ch = None
+    rch = lch = None
+    try:
+        if el.HasAttribute("channel"):
+            ch = el.channel
+    except Exception:
+        ch = None
+    try:
+        if el.HasAttribute("rightvaluechannel"):
+            rch = el.rightvaluechannel
+            lch = el.leftvaluechannel
+    except Exception:
+        rch = None
+
+    def _do_write():
+        val = float(value)
+        if ch is not None:
+            log = ch.GetLog()
+            log.SetKey(ch.GetCurrentTime(), val)
+            path = "existing flex channel (renders)"
+        elif rch is not None and lch is not None:
+            rch.log.SetKey(rch.GetCurrentTime(), val)
+            lch.log.SetKey(lch.GetCurrentTime(), val)
+            path = "stereo R/L channels (renders)"
+        else:
+            el.SetValue("value", val)
+            path = "direct value write (DATA-ONLY, does not render)"
+        sfmApp.SetHeadTimeInFrames(sfmApp.GetHeadTimeInFrames())
+        return {"flex": str(name), "kind": kind, "path": path,
+                "value": val, "undoable": bool(undoable)}
+
+    return _with_undo("sfm-mcp: flex %s" % name, _do_write, undoable)
+
+
+def t_get_flex(name, anim_set=None):
+    """Read a flex/value control: current value, path, key count."""
+    target = _resolve_anim_set(anim_set)
+    el, kind = _find_element_by_name(target, name)
+    if el is None:
+        raise ValueError("not found in animation set '%s': %s" %
+                         (target.GetName(), name))
+    out = {"name": str(name), "type": el.GetTypeString()}
+    ch = None
+    try:
+        if el.HasAttribute("channel"):
+            ch = el.channel
+    except Exception:
+        ch = None
+    if ch is not None:
+        out["path"] = "channel"
+        out["value"] = ch.log.GetValue(ch.GetCurrentTime())
+        out["keys"] = ch.log.GetKeyCount()
+    elif el.HasAttribute("value"):
+        out["path"] = "value attr"
+        try:
+            out["value"] = el.GetAttribute("value").GetValue()
+        except Exception as e:
+            out["value"] = "error: %s" % e
+    else:
+        out["path"] = "none"
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Generic light spawning (session-specific helper, loaded on demand)
+# ---------------------------------------------------------------------------
+LIGHT_SPAWN_SCRIPT = r"D:\Work\programming\sfm-mcp\light_spawn.py"
+
+
+def _light_spawn_ns():
+    """Load light_spawn.py once and keep its functions cached.
+
+    The script is the single source of truth for the proven light recipe, so
+    editing it takes effect without reloading the bridge (clear the cache
+    with spawn_light(refresh_script=True) if needed).
+    """
+    ns = getattr(__builtin__, "_SFM_MCP_LIGHT_SPAWN_NS", None)
+    if ns is None:
+        ns = {"__name__": "sfm_mcp_light_spawn"}
+        execfile(LIGHT_SPAWN_SCRIPT, ns)
+        _bb_set("_SFM_MCP_LIGHT_SPAWN_NS", ns)
+    return ns
+
+
+def _parse_numbers(text, default=None, count=None):
+    if text is None or str(text).strip() == "":
+        return default
+    try:
+        vals = [float(x) for x in str(text).replace(",", " ").split()]
+    except Exception:
+        raise ValueError("expected comma/space separated numbers: %r" % text)
+    if count is not None and len(vals) != count:
+        raise ValueError("expected %d numbers, got %d: %r" %
+                         (count, len(vals), text))
+    return tuple(vals)
+
+
+def t_spawn_light(name, color="255,0,0,255", position="",
+                  target="148,344,196", distance=100.0, intensity=500.0,
+                  casts_shadows=True, uberlight=False,
+                  texture="effects/gobo_radial", refresh_script=False):
+    """Spawn a selectable light under the scene's Lights DAG."""
+    # JSON string args arrive as unicode in Py2; SWIG needs real str.
+    name = str(name)
+    if refresh_script:
+        _bb_set("_SFM_MCP_LIGHT_SPAWN_NS", None)
+    ns = _light_spawn_ns()
+    c = _parse_numbers(color, count=None)
+    if c is None or len(c) not in (3, 4):
+        raise ValueError("color must be 3 or 4 numbers: %r" % color)
+    c = tuple(int(x) for x in c)
+    if len(c) == 3:
+        c = (c[0], c[1], c[2], 255)
+    pos = _parse_numbers(position, default=None, count=3)
+    tgt = _parse_numbers(target, default=(148.0, 344.0, 196.0), count=3)
+    return ns["spawn_light"](name, color=c, position=pos, target=tgt,
+                             distance=float(distance),
+                             intensity=float(intensity),
+                             casts_shadows=bool(casts_shadows),
+                             uberlight=bool(uberlight),
+                             texture=str(texture))
+
+
+def t_remove_light(name):
+    """Remove a spawned light and its anim set by name."""
+    return _light_spawn_ns()["remove_light"](str(name))
+
+
+def t_list_lights():
+    """List children of the scene's Lights DAG."""
+    return _light_spawn_ns()["list_lights"]()
+
+
+TOOL_TABLE = {
+    "ping": t_ping,
+    "session_info": t_session_info,
+    "list_animation_sets": t_list_animation_sets,
+    "list_dags": t_list_dags,
+    "find_dag": t_find_dag,
+    "select": t_select,
+    "get_selection": t_get_selection,
+    "get_transform": t_get_transform,
+    "move": t_move,
+    "rotate": t_rotate,
+    "set_flex": t_set_flex,
+    "get_flex": t_get_flex,
+    "run_console_command": t_run_console_command,
+    "set_head_time": t_set_head_time,
+    "refresh_frame": t_refresh_frame,
+    "execute_python": t_execute_python,
+    "spawn_light": t_spawn_light,
+    "remove_light": t_remove_light,
+    "list_lights": t_list_lights,
+}
+
+
+# ---------------------------------------------------------------------------
+# Dispatch (main thread only)
+# ---------------------------------------------------------------------------
+def _execute(payload):
+    tool = payload.get("tool")
+    args = payload.get("args") or {}
+    fn = TOOL_TABLE.get(tool)
+    if fn is None:
+        return {
+            "ok": False,
+            "error": "unknown tool: %s" % tool,
+            "available": sorted(TOOL_TABLE.keys()),
+        }
+    try:
+        return {"ok": True, "data": to_jsonable(fn(**args))}
+    except Exception as e:
+        return {
+            "ok": False,
+            "error": "%s: %s" % (type(e).__name__, e),
+            "traceback": traceback.format_exc(),
+        }
+
+
+def _pump():
+    while True:
+        try:
+            payload, response_q = _WORK.get_nowait()
+        except Queue.Empty:
+            return
+        try:
+            response_q.put(_execute(payload))
+        except Exception:
+            # never let one bad response kill the pump
+            traceback.print_exc()
+
+
+# ---------------------------------------------------------------------------
+# Socket layer (background threads only; never touches sfm/vs objects)
+# ---------------------------------------------------------------------------
+class _Handler(SocketServer.StreamRequestHandler):
+    def handle(self):
+        while True:
+            try:
+                line = self.rfile.readline()
+            except Exception:
+                return
+            if not line:
+                return
+            try:
+                payload = json.loads(line)
+            except Exception:
+                resp = {"ok": False, "error": "invalid JSON request"}
+            else:
+                response_q = Queue.Queue()
+                _WORK.put((payload, response_q))
+                try:
+                    resp = response_q.get(timeout=REQUEST_TIMEOUT)
+                except Queue.Empty:
+                    resp = {
+                        "ok": False,
+                        "error": "bridge main-thread timeout (%ss) - SFM may "
+                                 "be blocked or busy" % REQUEST_TIMEOUT,
+                    }
+            try:
+                self.wfile.write(json.dumps(resp) + "\n")
+                self.wfile.flush()
+            except Exception:
+                return
+
+
+class _Server(SocketServer.ThreadingTCPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+
+# ---------------------------------------------------------------------------
+# Startup
+# ---------------------------------------------------------------------------
+def _start():
+    global _TIMER, _SERVER
+
+    _blog("start: invoked (active=%s)" %
+          getattr(__builtin__, "_SFM_MCP_ACTIVE", False))
+    if getattr(__builtin__, "_SFM_MCP_ACTIVE", False):
+        # v0.1.1 hot-reload: stop the previous instance, keep going.
+        try:
+            if _PREV_TIMER is not None:
+                _PREV_TIMER.stop()
+                _blog("start: previous timer stopped")
+        except Exception as e:
+            _blog("start: prev timer stop error: %s" % e)
+        try:
+            if _PREV_SERVER is not None:
+                _PREV_SERVER.shutdown()
+                _PREV_SERVER.server_close()
+                _blog("start: previous server stopped")
+        except Exception as e:
+            _blog("start: prev server stop error: %s" % e)
+        print("SFM MCP bridge: previous instance stopped; reloading...")
+
+    _SERVER = _Server((HOST, PORT), _Handler)
+    _blog("start: server bound to %s:%d" % (HOST, PORT))
+    t = threading.Thread(target=_SERVER.serve_forever)
+    t.daemon = True
+    t.start()
+    _blog("start: serve thread running")
+
+    _TIMER = QtCore.QTimer()
+    _TIMER.timeout.connect(_pump)
+    _TIMER.start(POLL_MS)
+    _blog("start: pump timer started (%dms)" % POLL_MS)
+
+    _bb_set("_SFM_MCP_ACTIVE", True)
+    _bb_set("_SFM_MCP_TIMER", _TIMER)
+    _bb_set("_SFM_MCP_SERVER", _SERVER)
+    _bb_set("_SFM_MCP_SHOT_COUNTER", _SHOT_COUNTER)
+    _blog("start: OK - listening on %s:%d" % (HOST, PORT))
+    print(" --- SFM MCP bridge listening on %s:%d --- " % (HOST, PORT))
+    print(" Tools: %s" % ", ".join(sorted(TOOL_TABLE.keys())))
+
+
+# ---------------------------------------------------------------------------
+# Namespace normalization
+# ---------------------------------------------------------------------------
+# When this file is execfile'd from a context where globals() and
+# locals() are DISTINCT dicts (both SFM's Script Editor script runner and
+# the autorun hook's find_module frame do this), module-level definitions
+# land in locals() while function bodies resolve names through globals()
+# - producing NameErrors like "_blog is not defined" inside _start().
+# Copy every module-level name into globals() so function bodies see
+# them under either exec semantic. Under a normal module import this is
+# a harmless self-assignment.
+_l = dict(locals())
+_EXEC_DUNDERS = ("__name__", "__file__", "__doc__", "__builtins__",
+                 "__package__", "__path__", "__loader__")
+# v0.4.1 fix: the old per-key loop rebound `_l` through globals() when
+# `_k` hit '_l' on a second exec into the same namespace (autoinit +
+# hot-reload), then read stale keys and raised KeyError: '_k'. Snapshot
+# once, filter in place, update in one shot - no rebinding mid-iteration.
+for _k in _EXEC_DUNDERS:
+    _l.pop(_k, None)
+_l.pop("_l", None)
+globals().update(_l)
+
+
+try:
+    _blog("exec: bridge script executing (python %s)" % sys.version.split()[0])
+    _start()
+except Exception:
+    _blog("exec: FAILED to start")
+    try:
+        _blog(traceback.format_exc())
+    except Exception:
+        pass
+    print("SFM MCP bridge: FAILED to start (port %d in use by something "
+          "else, or reload raced). If a previous instance is still bound, "
+          "wait a second and re-run this execfile." % PORT)
+    traceback.print_exc()
