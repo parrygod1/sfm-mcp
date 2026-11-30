@@ -32,10 +32,12 @@ onto the pose the log already has at each frame; `relative=false` writes
 raw values. Each call produces **two Ctrl+Z entries** (keys, then
 bookmarks).
 
-`sparse=true` writes only the anchor keys — graph-editor style,
-hand-editable, interpolated by the log. Default (sparse=false) keys every
-frame in the range, which is needed when SFM's compression eats sparse
-shapes; final key counts vary (see Caveats).
+`sparse=true` is the default: it writes only the anchor keys for SFM's
+Bezier Graph Editor, keeping curves hand-editable. Sparse rewrites also
+replace the log's old bookmark set, so stale per-frame markers are removed.
+Use `sparse=false` only as an explicit dense per-frame fallback when sampling
+proves compression has flattened a particular curve; final key counts can
+still vary.
 
 ## The proven write recipe (do not skip steps)
 
@@ -64,6 +66,15 @@ keyframes — this cost a whole debugging session to isolate.
   per-frame write kept all 61 keys in one session and culled to 6 anchors
   in another. The shape is what matters: check `read_rot`/`read_pos` at
   anchor frames, ignore `keys_after`.
+- **Quaternion wrap/compression can affect any rotating element.** This is
+  not camera-specific: models, lights, bones, and any `DmeTransformControl`
+  orientation channel can flip when a rotation crosses ±180° or completes a
+  full turn. Dense per-frame quaternion writes may compress equivalent
+  orientations into opposite hemispheres, producing a sudden spin or
+  pitch/roll jump. Prefer `sparse=true`, split long turns into segments, or
+  explicitly keep neighboring quaternions in the same hemisphere. Always
+  sample `read_rot` several frames before/after each wrap point, not only at
+  animation anchors.
 - **Rig-driven controls are fragile.** Controls driven by an IK rig get
   their log re-baked from the rig's evaluated pose when edited (a delta-0
   test flattened a 394-key arm log to 2 uniform keys twice). Bones can

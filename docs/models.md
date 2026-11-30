@@ -32,8 +32,8 @@ calls. The tool reproduces SFM's native factory in data-model steps:
 4. `AddBones(studiohdr, 0, numbones)` builds the full parented DAG hierarchy
 5. Apply `GetBoneDefaultPosition/Orientation` to every bone
 6. Apply SFM's fixed Source→SFM root correction quaternion
-   `(-0.5,-0.5,-0.5,-0.5)` to **player** bone 0; non-player roots stay
-   identity so static props remain upright
+   `(-0.5,-0.5,-0.5,-0.5)` to bone 0 unless the studio header has
+   `STUDIOHDR_FLAGS_STATIC_PROP`; static props keep an identity root
 7. Build `rootTransform` + one transform control per bone, with
    vector3/quaternion channels in a native `DmeChannelsClip`
 8. Enumerate `studiohdr.numflexcontrollers` and call

@@ -122,12 +122,17 @@ Workflow tips:
   renders; value-only writes do not drive the render. Keep shadow-casting
   lights under 8.
 - For animation over time prefer `animate_rot` / `animate_pos` /
-  `animate_value` (key every frame in the range; snapshot-first). Rig-driven
-  controls (IK arms) re-bake their log on edit - have Ctrl+Z ready.
+  `animate_value` with sparse Bezier anchor keys (the default). Use
+  sparse=false only as a dense per-frame fallback when compression ruins a
+  curve. Rig-driven controls (IK arms) re-bake their log on edit - have
+  Ctrl+Z ready.
 - `animate_batch` writes several controls in one call; `audit_anim` checks
   key/bookmark alignment after writes; `save_session(path)` saves
   programmatically. Run audit after every animation write - watch for the
   log's LAST key drifting to a neighbor's value.
+- Quaternion wrap/compression can affect any rotating model, light, camera,
+  bone or transform control near ±180°. Prefer sparse rotation keys for
+  full/long turns and sample read_rot around wrap points.
 - Selection-based engine queries can crash SFM (see
   docs/crash-forensics.md); prefer the element-tree tools.
 - Spawned models, cameras and lights refresh through the native Animation
@@ -560,14 +565,14 @@ def list_models() -> str:
 
 @mcp.tool()
 def animate_rot(name: str, anchors: str, ease: str = "cosine",
-                relative: bool = True, sparse: bool = False,
+                relative: bool = True, sparse: bool = True,
                 anim_set: str = "") -> str:
     """Key a rotation animation on a transform control.
 
     anchors: "frame:pitch,yaw,roll; ..." in degrees, e.g.
-    "0:0,0,0; 12:0,20,0; 24:0,-20,0; 60:0,0,0". Default keys every frame
-    in the range (survives SFM's log compression). sparse=True writes
-    only the anchor keys - graph-editor style, hand-editable.
+    "0:0,0,0; 12:0,20,0; 24:0,-20,0; 60:0,0,0". Default writes only
+    anchor keys for SFM's Bezier Graph Editor. sparse=False is an explicit
+    dense per-frame fallback when a curve is demonstrably flattened.
     ease: cosine|linear|hold. relative composes onto the existing pose.
     """
     return _call_str("animate_rot", name=name, anchors=anchors, ease=ease,
@@ -577,12 +582,13 @@ def animate_rot(name: str, anchors: str, ease: str = "cosine",
 
 @mcp.tool()
 def animate_pos(name: str, anchors: str, ease: str = "cosine",
-                relative: bool = True, sparse: bool = False,
+                relative: bool = True, sparse: bool = True,
                 anim_set: str = "") -> str:
     """Key a position animation on a transform control.
 
     anchors: "frame:dx,dy,dz; ..." e.g. "0:0,0,0; 30:0,0,30; 60:0,0,0".
-    Default keys every frame; sparse=True writes only anchor keys.
+    Default writes only anchor keys for SFM's Bezier Graph Editor.
+    sparse=False is an explicit dense per-frame fallback.
     ease: cosine|linear|hold.
     """
     return _call_str("animate_pos", name=name, anchors=anchors, ease=ease,
@@ -592,11 +598,12 @@ def animate_pos(name: str, anchors: str, ease: str = "cosine",
 
 @mcp.tool()
 def animate_value(name: str, anchors: str, ease: str = "cosine",
-                  sparse: bool = False, anim_set: str = "") -> str:
+                  sparse: bool = True, anim_set: str = "") -> str:
     """Key a float/stereo value control (flexes) over time.
 
     anchors: "frame:value; ..." e.g. "0:0; 12:1; 24:0". Stereo controls
-    key both right and left channels. sparse=True writes only anchors.
+    key both right and left channels. Default writes only Bezier anchors;
+    sparse=False is an explicit dense per-frame fallback.
     """
     return _call_str("animate_value", name=name, anchors=anchors,
                      ease=ease, sparse=sparse, anim_set=anim_set or None)

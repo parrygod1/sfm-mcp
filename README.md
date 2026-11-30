@@ -121,6 +121,11 @@ See [docs/lighting.md](docs/lighting.md) for light usage,
   creation, so the viewport notices them without a manual click or mouse.
   `ui_refresh.queued: true` means the editor row appeared asynchronously and
   a one-shot Qt timer will finish the same native refresh.
+- **Quaternion rotations need wrap checks.** Any rotating model, light,
+  camera, bone, or transform control can flip when crossing ±180° because
+  equivalent quaternions may be compressed into opposite hemispheres. Use
+  sparse rotation keys for long/full turns and sample frames around wrap
+  points; see [animation](docs/animation.md).
 - **Headless command layer is limited.** Name-based `sfm.Move` / `Rotate` /
   `SelectDag` no-op without a UI context; editor-mode switches such as
   `SetTimelineMode` are unsafe from the bridge.

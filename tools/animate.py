@@ -191,7 +191,7 @@ def _anchor_range(anchors):
     return deltas, list(range(min(deltas), max(deltas) + 1))
 
 
-def _bookmark_log(log, frames, fps=None):
+def _bookmark_log(log, frames, fps=None, clear=False):
     """Add graph-editor bookmarks for keyed frames (the keyframe markers).
 
     TweenMachine idiom: quaternion/vector logs carry per-axis bookmarks
@@ -205,6 +205,9 @@ def _bookmark_log(log, frames, fps=None):
         comps = 1
     if comps < 1:
         comps = 1
+    if clear:
+        for c in range(comps):
+            log.RemoveAllBookmarks(c)
     for f in frames:
         t = t_at(f, fps)
         for c in range(comps):
@@ -251,7 +254,7 @@ def _prepare(kind, name, anim_set, anchors, ease, relative, sparse):
         base[f] = [lg.GetValue(t_at(f)) for lg in logs]
     return {"kind": kind, "name": str(name), "anim_set": a.GetName(),
             "logs": logs, "frames": frames, "deltas": deltas,
-            "base": base, "relative": bool(relative),
+            "base": base, "relative": bool(relative), "sparse": bool(sparse),
             "keys_before": logs[0].GetKeyCount(),
             "stereo": kind == "value" and single is None}
 
@@ -325,13 +328,12 @@ def _bookmark_frames(log):
 # ---------------------------------------------------------------------------
 
 def animate_rot(name, anchors, ease="cosine", relative=True, anim_set=None,
-                undo_desc=None, sparse=False):
+                undo_desc=None, sparse=True):
     """Key a rotation animation on a transform control.
 
     anchors: list of (frame, pitch, yaw, roll) tuples in DEGREES.
-    Default mode keys EVERY frame in the anchor range (survives log
-    compression). sparse=True writes ONLY the anchor keys -
-    graph-editor style, hand-editable, interpolated by the log.
+    Default writes only anchor keys for SFM's Bezier Graph Editor.
+    sparse=False is an explicit dense per-frame fallback.
     Relative mode composes the delta onto the snapshotted pose at each
     frame; absolute mode writes the raw angles.
     """
@@ -346,7 +348,7 @@ def animate_rot(name, anchors, ease="cosine", relative=True, anim_set=None,
     bguard = vs.CUndoScopeGuard(desc + " bookmarks")
     try:
         for lg in p["logs"]:
-            _bookmark_log(lg, p["frames"])
+            _bookmark_log(lg, p["frames"], clear=p["sparse"])
     finally:
         del bguard
     sfmApp.SetHeadTimeInFrames(sfmApp.GetHeadTimeInFrames())
@@ -354,12 +356,13 @@ def animate_rot(name, anchors, ease="cosine", relative=True, anim_set=None,
 
 
 def animate_pos(name, anchors, ease="cosine", relative=True, anim_set=None,
-                undo_desc=None, sparse=False):
+                undo_desc=None, sparse=True):
     """Key a position animation on a transform control.
 
     anchors: list of (frame, dx, dy, dz) tuples (relative mode adds the
     eased delta to the snapshotted position; absolute writes raw).
-    sparse=True writes only the anchor keys (graph-editor style).
+    Default writes only anchor keys for SFM's Bezier Graph Editor;
+    sparse=False is an explicit dense per-frame fallback.
     """
     p = _prepare("pos", name, anim_set, anchors, ease, relative, sparse)
     desc = undo_desc or ("sfm-mcp: animate %s frames %d-%d"
@@ -372,7 +375,7 @@ def animate_pos(name, anchors, ease="cosine", relative=True, anim_set=None,
     bguard = vs.CUndoScopeGuard(desc + " bookmarks")
     try:
         for lg in p["logs"]:
-            _bookmark_log(lg, p["frames"])
+            _bookmark_log(lg, p["frames"], clear=p["sparse"])
     finally:
         del bguard
     sfmApp.SetHeadTimeInFrames(sfmApp.GetHeadTimeInFrames())
@@ -380,11 +383,12 @@ def animate_pos(name, anchors, ease="cosine", relative=True, anim_set=None,
 
 
 def animate_value(name, anchors, ease="cosine", anim_set=None,
-                  undo_desc=None, sparse=False):
+                  undo_desc=None, sparse=True):
     """Key a float/stereo value control (flexes etc.).
 
     anchors: list of (frame, value) tuples; stereo controls key BOTH
-    right and left channels (the render drivers).
+    right and left channels (the render drivers). Default writes only
+    Bezier anchor keys; sparse=False is a dense per-frame fallback.
     """
     p = _prepare("value", name, anim_set, anchors, ease, True, sparse)
     desc = undo_desc or ("sfm-mcp: animate %s frames %d-%d"
@@ -397,7 +401,7 @@ def animate_value(name, anchors, ease="cosine", anim_set=None,
     bguard = vs.CUndoScopeGuard(desc + " bookmarks")
     try:
         for lg in p["logs"]:
-            _bookmark_log(lg, p["frames"])
+            _bookmark_log(lg, p["frames"], clear=p["sparse"])
     finally:
         del bguard
     sfmApp.SetHeadTimeInFrames(sfmApp.GetHeadTimeInFrames())
@@ -445,7 +449,7 @@ def animate_batch(plan, undo_desc=None):
     try:
         for p in prepared:
             for lg in p["logs"]:
-                _bookmark_log(lg, p["frames"])
+                _bookmark_log(lg, p["frames"], clear=p["sparse"])
     finally:
         del bguard
     sfmApp.SetHeadTimeInFrames(sfmApp.GetHeadTimeInFrames())

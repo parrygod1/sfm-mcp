@@ -397,6 +397,9 @@ def create_model_from_mdl(name, model_path, fullpath="",
         n_bones = int(hdr.numbones)
         if n_bones <= 0:
             raise RuntimeError("MDL has no bones: " + model_path)
+        is_static_prop = bool(
+            int(hdr.flags) & int(vs.STUDIOHDR_FLAGS_STATIC_PROP))
+        needs_axis_correction = not is_static_prop
 
         model.AddBones(hdr, 0, n_bones)
 
@@ -472,15 +475,15 @@ def create_model_from_mdl(name, model_path, fullpath="",
             channel_pairs.append((pc, oc))
             return c
 
-        # Bind pose + player-only SFM root-axis correction. Static props and
-        # other non-player MDLs are already authored in SFM's upright space.
+        # Bind pose + SFM root-axis correction for non-static MDLs. Static
+        # props are already authored in SFM's upright space and keep identity.
         for i in range(n_bones):
             bone = model.bones[i]
             p = vs.Vector()
             q = vs.Quaternion()
             model.GetBoneDefaultPosition(i, p)
             model.GetBoneDefaultOrientation(i, q)
-            if i == 0 and is_player:
+            if i == 0 and needs_axis_correction:
                 p = _qrot(axis_correction, p)
                 q = _qmul(axis_correction, q)
             elif i == 0:

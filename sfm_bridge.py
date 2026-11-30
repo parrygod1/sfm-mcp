@@ -1063,7 +1063,7 @@ def _anim_kwargs(anim_set, refresh_script):
 
 
 def t_animate_rot(name, anchors, ease="cosine", relative=True,
-                  anim_set=None, sparse=False, refresh_script=False):
+                  anim_set=None, sparse=True, refresh_script=False):
     """Key a rotation animation on a transform control."""
     ns = _animate_ns(refresh_script)
     return ns["animate_rot"](str(name),
@@ -1074,7 +1074,7 @@ def t_animate_rot(name, anchors, ease="cosine", relative=True,
 
 
 def t_animate_pos(name, anchors, ease="cosine", relative=True,
-                  anim_set=None, sparse=False, refresh_script=False):
+                  anim_set=None, sparse=True, refresh_script=False):
     """Key a position animation on a transform control."""
     ns = _animate_ns(refresh_script)
     return ns["animate_pos"](str(name),
@@ -1085,7 +1085,7 @@ def t_animate_pos(name, anchors, ease="cosine", relative=True,
 
 
 def t_animate_value(name, anchors, ease="cosine", anim_set=None,
-                    sparse=False, refresh_script=False):
+                    sparse=True, refresh_script=False):
     """Key a float/stereo value control (flexes)."""
     ns = _animate_ns(refresh_script)
     return ns["animate_value"](str(name),
