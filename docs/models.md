@@ -109,6 +109,14 @@ scheduling info immediately; verify with
 `list_dags(anim_set="heavy1")` — a successful rig has 23 `rig_` controls and
 4 `ikConstraint` entries. `anim_set_select_status` reports pending state.
 
+Any non-trivial custom rig script must also provide a matching removal script
+or callable cleanup function. Test the removal on a throwaway model before
+applying either script to a real model; see
+[Constraints and IK findings](constraints-and-ik.md) for the checked recipe.
+
+For transform locks, the shipped constraint actions, and the experimental
+custom spine-IK rig, see [Constraints and IK findings](constraints-and-ik.md).
+
 ## Template cloning (fallback)
 
 ```
