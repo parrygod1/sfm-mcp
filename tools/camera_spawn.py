@@ -285,6 +285,7 @@ def remove_camera(name):
     s = shot()
     name = str(name)
     removed = {"camera": False, "anim_set": False, "clip": False}
+    refresh_report = None
     guard = vs.CUndoScopeGuard("sfm-mcp: remove camera " + name)
     try:
         cam = find(s.scene, name)
@@ -317,8 +318,11 @@ def remove_camera(name):
                 except Exception:
                     pass
             s.SetValue("camera", replacement)
+        if any(removed.values()):
+            refresh_report = refresh_scene_visibility()
     finally:
         del guard
+    removed["ui_refresh"] = refresh_report
     return removed
 
 

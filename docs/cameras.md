@@ -40,7 +40,8 @@ yaw + pitch and **roll 0** (no tilted minimal-arc quaternion). FOV range is
 
 Everything is created inside one `vs.CUndoScopeGuard`. No cloning, no raw
 visibility writes, no mouse input or DAG-menu dispatch. The native editor
-eye-icon role is toggled off/on afterward to refresh the renderer.
+eye-icon role is toggled off/on afterward to refresh the renderer; camera
+deletion refreshes through the native Cameras group eye icon.
 
 ## Empty sessions
 

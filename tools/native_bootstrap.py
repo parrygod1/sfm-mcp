@@ -77,7 +77,7 @@ def _find_action(text):
     return None
 
 
-def refresh_native_element_visibility(name, allow_defer=True):
+def refresh_native_element_visibility(name, allow_defer=True, attempt=0):
     """Toggle an Animation Set Editor eye icon off/on natively.
 
     SFM's DME-to-engine scene cache does not notice a script-created model
@@ -138,18 +138,34 @@ def refresh_native_element_visibility(name, allow_defer=True):
             on_ok = bool(model.setData(index, QtCore.Qt.Checked,
                                        QtCore.Qt.CheckStateRole))
             sfmApp.ProcessEvents()
-            return {"refreshed": off_ok and on_ok, "row": found.row(),
+            if off_ok and on_ok:
+                return {"refreshed": True, "row": found.row(),
+                        "method": "native eye-icon CheckStateRole"}
+            if allow_defer and attempt < 2:
+                QtCore.QTimer.singleShot(
+                    300, lambda: refresh_native_element_visibility(
+                        name, False, attempt + 1))
+                return {"refreshed": False, "queued": True,
+                        "row": found.row(),
+                        "method": "native eye-icon CheckStateRole"}
+            return {"refreshed": False, "row": found.row(),
                     "method": "native eye-icon CheckStateRole"}
         except Exception:
             continue
-    if allow_defer:
+    if allow_defer and attempt < 2:
         QtCore.QTimer.singleShot(
-            300, lambda: refresh_native_element_visibility(name, False))
+            300, lambda: refresh_native_element_visibility(
+                name, False, attempt + 1))
         return {"refreshed": False, "queued": True,
                 "method": "native eye-icon CheckStateRole"}
     return {"refreshed": False, "queued": False,
             "error": "visibility role not found",
             "method": "native eye-icon CheckStateRole"}
+
+
+def refresh_scene_visibility():
+    """Refresh the rendered scene through the native Cameras group eye."""
+    return refresh_native_element_visibility("Cameras")
 
 
 def queue_native_track_bootstrap(shot=None):

@@ -26,19 +26,21 @@ create_model(name="spy2",
 No per-model template and no `sfm.CreateModel` / `sfm.CreateAnimationSet`
 calls. The tool reproduces SFM's native factory in data-model steps:
 
-1. Create `DmeGameModel` with `modelName` / `fullpath`
-2. `GetModelHandle()` → `g_pMDLCache.GetStudioHdr()`
-3. `AddBones(studiohdr, 0, numbones)` builds the full parented DAG hierarchy
-4. Apply `GetBoneDefaultPosition/Orientation` to every bone
-5. Apply SFM's fixed Source→SFM root correction quaternion
-   `(-0.5,-0.5,-0.5,-0.5)` to bone 0 (Y-up MDL → Z-up SFM)
-6. Build `rootTransform` + one transform control per bone, with
+1. Validate an explicit MDL file path, or locate a loose relative MDL
+2. Create `DmeGameModel` with `modelName` / `fullpath`
+3. `GetModelHandle()` → `g_pMDLCache.GetStudioHdr()`; reject `error.mdl`
+4. `AddBones(studiohdr, 0, numbones)` builds the full parented DAG hierarchy
+5. Apply `GetBoneDefaultPosition/Orientation` to every bone
+6. Apply SFM's fixed Source→SFM root correction quaternion
+   `(-0.5,-0.5,-0.5,-0.5)` to **player** bone 0; non-player roots stay
+   identity so static props remain upright
+7. Build `rootTransform` + one transform control per bone, with
    vector3/quaternion channels in a native `DmeChannelsClip`
-7. Enumerate `studiohdr.numflexcontrollers` and call
+8. Enumerate `studiohdr.numflexcontrollers` and call
    `AddGlobalFlexController(name, index)` for each
-8. Build float flex controls, stereo `CloseLid`, `localViewTargetFactor`,
+9. Build float flex controls, stereo `CloseLid`, `localViewTargetFactor`,
    `eyes_convergence` rescale, and `viewTarget`; bind `model.viewTargetDag`
-9. Validate and apply SFM's current animation-group template
+10. Validate and apply SFM's current animation-group template
 
 Player models default to yaw −180; other models default to yaw 0. Wrapper
 DAG stays identity and carries world placement. Root motion targets the
@@ -68,10 +70,13 @@ with custom names won't be forced into Valve's default groups.
   corrupted selection/evaluation session-wide.
 - Never calls `sfm.CreateModel` / `sfm.CreateAnimationSet`; those require UI
   script context and return `None` from the bridge pump.
+- Resolves relative MDLs through SFM's mounted filesystem, not hard-coded
+  installation folders; explicit paths must exist and `error.mdl` is rejected.
 - Sets `modelName` before `OnAttachToDmeDag`, then attaches exactly once.
 - Populates native `flexnames` and `illumPositionDag` metadata.
 - Refreshes the renderer through the Animation Set Editor's native eye-icon
   `CheckStateRole` (off/on), without mouse input or raw `visible` writes.
+  Model deletion refreshes through the native Cameras group eye icon.
 - All writes are inside one `vs.CUndoScopeGuard`.
 
 ## Template cloning (fallback)

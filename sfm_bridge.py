@@ -88,6 +88,35 @@ POLL_MS = 20            # QTimer interval that pumps the work queue
 REQUEST_TIMEOUT = 120.0  # seconds a socket thread waits for the main thread
 
 
+def _bridge_config_path():
+    return os.path.join(os.getcwd(), "sfmmcp", "bridge_config.json")
+
+
+def _load_bridge_config():
+    try:
+        with open(_bridge_config_path(), "r") as handle:
+            value = json.load(handle)
+        return value if isinstance(value, dict) else {}
+    except Exception:
+        return {}
+
+
+def _save_bridge_config(value):
+    path = _bridge_config_path()
+    directory = os.path.dirname(path)
+    if not os.path.isdir(directory):
+        os.makedirs(directory)
+    with open(path, "w") as handle:
+        json.dump(value, handle, indent=2, sort_keys=True)
+        handle.write("\n")
+
+
+try:
+    PORT = int(_load_bridge_config().get("port", PORT))
+except Exception:
+    PORT = 7250
+
+
 def _find_home():
     """Locate this repo (machine-agnostic bootstrap, no __file__ under
     execfile in Py2).
@@ -1286,6 +1315,68 @@ class _Server(SocketServer.ThreadingTCPServer):
 
 
 # ---------------------------------------------------------------------------
+# Runtime controls used by the SFM MCP Config menu
+# ---------------------------------------------------------------------------
+def _status():
+    return {
+        "active": bool(getattr(__builtin__, "_SFM_MCP_ACTIVE", False)),
+        "host": HOST,
+        "port": int(PORT),
+        "autoinit": bool(_load_bridge_config().get("autoinit", True)),
+        "poll_ms": POLL_MS,
+    }
+
+
+def _stop():
+    global _TIMER, _SERVER
+    if _TIMER is not None:
+        try:
+            _TIMER.stop()
+        except Exception:
+            pass
+    if _SERVER is not None:
+        try:
+            _SERVER.shutdown()
+            _SERVER.server_close()
+        except Exception:
+            pass
+    _TIMER = None
+    _SERVER = None
+    _bb_set("_SFM_MCP_ACTIVE", False)
+    _bb_set("_SFM_MCP_TIMER", None)
+    _bb_set("_SFM_MCP_SERVER", None)
+    _blog("stop: bridge stopped")
+    return _status()
+
+
+def _restart():
+    _stop()
+    _start()
+    return _status()
+
+
+def _set_port(value):
+    global PORT
+    value = int(value)
+    if value < 1 or value > 65535:
+        raise ValueError("port must be between 1 and 65535")
+    config = _load_bridge_config()
+    config["port"] = value
+    config.setdefault("autoinit", True)
+    _save_bridge_config(config)
+    PORT = value
+    return _status()
+
+
+def _set_autoinit(enabled):
+    config = _load_bridge_config()
+    config["autoinit"] = bool(enabled)
+    config.setdefault("port", PORT)
+    _save_bridge_config(config)
+    return _status()
+
+
+# ---------------------------------------------------------------------------
 # Startup
 # ---------------------------------------------------------------------------
 def _start():
@@ -1355,9 +1446,19 @@ _l.pop("_l", None)
 globals().update(_l)
 
 
+_bb_set("_SFM_MCP_CONTROL", {
+    "status": _status,
+    "run": _start,
+    "stop": _stop,
+    "restart": _restart,
+    "set_port": _set_port,
+    "set_autoinit": _set_autoinit,
+})
+
 try:
     _blog("exec: bridge script executing (python %s)" % sys.version.split()[0])
-    _start()
+    if os.environ.get("SFM_MCP_NO_AUTOSTART", "") != "1":
+        _start()
 except Exception:
     _blog("exec: FAILED to start")
     try:

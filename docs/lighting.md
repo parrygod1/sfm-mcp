@@ -52,7 +52,8 @@ stepping do not provide.
 ## Caveats
 
 - **Automatic refresh:** the eye-icon toggle leaves the light visible and
-  requires no mouse input or manual viewport action.
+  requires no mouse input or manual viewport action. Light deletion refreshes
+  through the native Cameras group eye icon.
 - **Shadow budget.** The viewport warns "Too many shadowed lights (36 > 8)".
   Keep at most 8 shadow-casting lights in this scene; the multi-light
   performance study is paused because FPS readings are noisy past that.

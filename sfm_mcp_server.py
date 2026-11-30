@@ -61,6 +61,25 @@ BRIDGE_PORT = 7250
 CONNECT_TIMEOUT = 5.0
 REQUEST_TIMEOUT = 130.0  # > bridge main-thread timeout (120s)
 
+
+def _current_bridge_port():
+    """Read the SFM-selected bridge port without restarting this server."""
+    override = os.environ.get("SFM_MCP_PORT", "")
+    if override:
+        try:
+            return int(override)
+        except ValueError:
+            pass
+    game = SFM_GAME_DIR
+    if game:
+        try:
+            path = os.path.join(game, "sfmmcp", "bridge_config.json")
+            with open(path, "r", encoding="utf-8") as handle:
+                return int(json.load(handle).get("port", BRIDGE_PORT))
+        except Exception:
+            pass
+    return BRIDGE_PORT
+
 INSTRUCTIONS = """\
 Source Filmmaker (SFM) control bridge.
 
@@ -115,6 +134,8 @@ Workflow tips:
   Set Editor eye-icon role; no manual visibility toggle is needed. If the
   editor row is still queued, ui_refresh.queued is true and a one-shot Qt
   timer completes the same native refresh.
+- `Scripts > SFM MCP > Config` shows bridge status, edits the persistent
+  port, runs/restarts/stops the bridge, and toggles autoinit.
 - `execute_python` runs arbitrary Python 2.7 INSIDE SFM. It is powerful
   and can crash or destabilize SFM - prefer the dedicated tools when
   possible.
@@ -124,14 +145,14 @@ Workflow tips:
 def _call(tool, **args):
     """Send one request to the in-SFM bridge and return its JSON response."""
     try:
-        s = socket.create_connection((BRIDGE_HOST, BRIDGE_PORT),
+        s = socket.create_connection((BRIDGE_HOST, _current_bridge_port()),
                                      timeout=CONNECT_TIMEOUT)
     except Exception:
         raise RuntimeError(
             "SFM bridge not reachable on %s:%d. Start SFM, open a session, "
             "then run in SFM's Script Editor: "
             "execfile(r'<MCP_HOME>\\sfm_bridge.py')"
-            % (BRIDGE_HOST, BRIDGE_PORT)
+            % (BRIDGE_HOST, _current_bridge_port())
         )
     try:
         s.settimeout(REQUEST_TIMEOUT)

@@ -66,9 +66,18 @@ try:
                 f.write(home)
         except Exception:
             pass
-        _log("autoinit: executing bridge")
-        execfile(os.path.join(home, BRIDGE))
-        _log("autoinit: bridge executed")
+        try:
+            import json
+            config_path = os.path.join(marker_dir, "bridge_config.json")
+            autoinit = bool(json.load(open(config_path)).get("autoinit", True))
+        except Exception:
+            autoinit = True
+        if not autoinit:
+            _log("autoinit: disabled by bridge_config.json")
+        else:
+            _log("autoinit: executing bridge")
+            execfile(os.path.join(home, BRIDGE))
+            _log("autoinit: bridge executed")
 except Exception as e:
     _log("autoinit: bridge FAILED: %s" % e)
     _log(traceback.format_exc())

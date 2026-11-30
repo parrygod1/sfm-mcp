@@ -197,6 +197,7 @@ def remove_light(name):
     """Remove a light and its anim set by name."""
     s = shot()
     removed = {"light": False, "anim_set": False}
+    refresh_report = None
     guard = vs.CUndoScopeGuard("sfm-mcp: remove light " + str(name))
     try:
         root = lights_dag(s)
@@ -209,8 +210,11 @@ def remove_light(name):
             if s.animationSets[i].GetName() == name:
                 s.animationSets.remove(i)
                 removed["anim_set"] = True
+        if any(removed.values()):
+            refresh_report = refresh_scene_visibility()
     finally:
         del guard
+    removed["ui_refresh"] = refresh_report
     return removed
 
 

@@ -41,6 +41,42 @@ _bootstrap_path = os.path.join(os.path.dirname(__file__), "native_bootstrap.py")
 execfile(_bootstrap_path, globals())
 
 
+def _resolve_model_file(model_path, fullpath=""):
+    """Validate an explicit MDL path or locate a loose relative MDL.
+
+    Workshop models may live inside VPKs, so a missing loose relative file is
+    not fatal here; the studio-header check after loading rejects SFM's
+    error.mdl fallback in that case.
+    """
+    model_path = str(model_path)
+    if fullpath:
+        candidate = os.path.expanduser(str(fullpath))
+        if not os.path.isabs(candidate):
+            candidate = os.path.abspath(candidate)
+        if not os.path.isfile(candidate):
+            raise RuntimeError("MDL file not found: " + candidate)
+        return candidate
+
+    if os.path.isabs(model_path):
+        candidate = os.path.normpath(model_path)
+        if not os.path.isfile(candidate):
+            raise RuntimeError("MDL file not found: " + candidate)
+        return candidate
+
+    # Ask SFM's mounted filesystem, which includes every configured game,
+    # usermod and Workshop/VPK search path for this installation.
+    try:
+        filesystem = vs.g_pFullFileSystem
+        if filesystem.FileExists(model_path):
+            resolved = filesystem.RelativePathToFullPath(model_path)
+            resolved = str(resolved)
+            if os.path.isfile(resolved):
+                return resolved
+    except Exception:
+        pass
+    return ""
+
+
 def shot():
     s = sfmApp.GetShotAtCurrentTime()
     if s is None:
@@ -249,6 +285,14 @@ def spawn_model_from_template(template, name, offset=(0.0, 0.0, 0.0),
             "root_position": str(root.valuePosition) if root is not None else None}
 
 
+def _qcopy(q):
+    return Quaternion(q.x, q.y, q.z, q.w)
+
+
+def _vcopy(v):
+    return vs.Vector(v.x, v.y, v.z)
+
+
 def _qmul(a, b):
     out = Quaternion()
     out.x = a.w*b.x + a.x*b.w + a.y*b.z - a.z*b.y
@@ -286,6 +330,7 @@ def create_model_from_mdl(name, model_path, fullpath="",
     s = shot()
     name = str(name)
     model_path = str(model_path)
+    fullpath = _resolve_model_file(model_path, fullpath)
     if find(s.scene, name) is not None:
         raise RuntimeError("element already exists: " + name)
     if s.FindAnimationSet(name) is not None:
@@ -303,9 +348,8 @@ def create_model_from_mdl(name, model_path, fullpath="",
     pos = vs.Vector(float(position[0]), float(position[1]),
                     float(position[2]))
     zero = vs.Vector(0.0, 0.0, 0.0)
-    identity = Quaternion()
-    identity.w = 1.0
-    model_rot = Quaternion()
+    identity = Quaternion(0.0, 0.0, 0.0, 1.0)
+    model_rot = Quaternion(0.0, 0.0, 0.0, 1.0)
     AngleQuaternion(QAngle(0.0, float(yaw), 0.0), model_rot)
     axis_correction = Quaternion(-0.5, -0.5, -0.5, -0.5)
 
@@ -313,8 +357,8 @@ def create_model_from_mdl(name, model_path, fullpath="",
     guard = vs.CUndoScopeGuard(desc)
     try:
         wrapper = vs.CreateElement("DmeDag", name, s.GetFileId())
-        wrapper.transform.GetAttribute("position").SetValue(pos)
-        wrapper.transform.GetAttribute("orientation").SetValue(identity)
+        wrapper.transform.GetAttribute("position").SetValue(_vcopy(pos))
+        wrapper.transform.GetAttribute("orientation").SetValue(_qcopy(identity))
 
         model = vs.CreateElement("DmeGameModel", name + "_GameModel",
                                  s.GetFileId())
@@ -330,8 +374,8 @@ def create_model_from_mdl(name, model_path, fullpath="",
         model.SetValue("flags", 0)
         model.SetValue("computeBounds", True)
         model.SetValue("evaluateProceduralBones", True)
-        model.transform.GetAttribute("position").SetValue(zero)
-        model.transform.GetAttribute("orientation").SetValue(model_rot)
+        model.transform.GetAttribute("position").SetValue(_vcopy(zero))
+        model.transform.GetAttribute("orientation").SetValue(_qcopy(model_rot))
         # The native factory explicitly initializes and attaches the model
         # after modelName is set. OnAttachToDmeDag also inserts the child;
         # calling AddChild afterwards would duplicate the whole hierarchy.
@@ -339,17 +383,21 @@ def create_model_from_mdl(name, model_path, fullpath="",
         sfmApp.ProcessEvents()
 
         handle = model.GetModelHandle()
-        try:
-            if int(handle) == int(vs.MDLHANDLE_INVALID):
-                raise RuntimeError("MDL failed to load: " + model_path)
-        except Exception:
-            # Some SWIG builds do not expose MDLHANDLE_INVALID cleanly;
-            # the studiohdr lookup below remains the authoritative check.
-            pass
+        invalid_handle = getattr(vs, "MDLHANDLE_INVALID", -1)
+        if int(handle) == int(invalid_handle):
+            raise RuntimeError("MDL failed to load: " + model_path)
         hdr = vs.g_pMDLCache.GetStudioHdr(handle)
+        if hdr is None:
+            raise RuntimeError("MDL failed to load: " + model_path)
+        hdr_name = str(hdr.pszName()).replace("\\", "/").lower()
+        if hdr_name == "error.mdl" or hdr_name.endswith("/error.mdl"):
+            raise RuntimeError(
+                "MDL path did not resolve; SFM returned error.mdl: " +
+                model_path)
         n_bones = int(hdr.numbones)
         if n_bones <= 0:
             raise RuntimeError("MDL has no bones: " + model_path)
+
         model.AddBones(hdr, 0, n_bones)
 
         # Native DmeGameModel render/flex metadata.  The UI factory creates
@@ -391,6 +439,10 @@ def create_model_from_mdl(name, model_path, fullpath="",
         channel_pairs = []
 
         def add_transform_control(nm, target, p, q):
+            # SWIG math proxies can be mutated by later DME operations; keep
+            # private copies for control defaults and log keys.
+            p = _vcopy(p)
+            q = _qcopy(q)
             c = vs.CreateElement("DmeTransformControl", nm, s.GetFileId())
             aset.AddControl(c)
             all_group.AddControl(c)
@@ -420,18 +472,22 @@ def create_model_from_mdl(name, model_path, fullpath="",
             channel_pairs.append((pc, oc))
             return c
 
-        # Bind pose + SFM root-axis correction.
+        # Bind pose + player-only SFM root-axis correction. Static props and
+        # other non-player MDLs are already authored in SFM's upright space.
         for i in range(n_bones):
             bone = model.bones[i]
             p = vs.Vector()
             q = vs.Quaternion()
             model.GetBoneDefaultPosition(i, p)
             model.GetBoneDefaultOrientation(i, q)
-            if i == 0:
+            if i == 0 and is_player:
                 p = _qrot(axis_correction, p)
                 q = _qmul(axis_correction, q)
-            bone.GetAttribute("position").SetValue(p)
-            bone.GetAttribute("orientation").SetValue(q)
+            elif i == 0:
+                p = _vcopy(zero)
+                q = _qcopy(identity)
+            bone.GetAttribute("position").SetValue(_vcopy(p))
+            bone.GetAttribute("orientation").SetValue(_qcopy(q))
             dname = dag_names.get(str(bone.GetHandle()), "")
             add_transform_control(_bone_name(dname, i), bone, p, q)
 
@@ -563,8 +619,8 @@ def create_model_from_mdl(name, model_path, fullpath="",
             vdag = vs.CreateElement("DmeDag", "viewTarget", s.GetFileId())
             model.AddChild(vdag)
             vpos = vs.Vector(32.0, 0.0, 64.0)
-            vdag.transform.GetAttribute("position").SetValue(vpos)
-            vdag.transform.GetAttribute("orientation").SetValue(identity)
+            vdag.transform.GetAttribute("position").SetValue(_vcopy(vpos))
+            vdag.transform.GetAttribute("orientation").SetValue(_qcopy(identity))
             if not model.HasAttribute("viewTargetDag"):
                 model.AddAttribute("viewTargetDag", vs.AT_ELEMENT)
             model.SetValue("viewTargetDag", vdag)
@@ -606,6 +662,7 @@ def remove_model(name):
     s = shot()
     name = str(name)
     removed = {"model": False, "anim_set": False, "clip": False}
+    refresh_report = None
     guard = vs.CUndoScopeGuard("sfm-mcp: remove model " + name)
     try:
         parent = _find_parent(s.scene, name)
@@ -626,8 +683,11 @@ def remove_model(name):
                 if clip is not None:
                     track.RemoveClip(clip)
                     removed["clip"] = True
+        if any(removed.values()):
+            refresh_report = refresh_scene_visibility()
     finally:
         del guard
+    removed["ui_refresh"] = refresh_report
     return removed
 
 

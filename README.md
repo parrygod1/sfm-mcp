@@ -10,6 +10,10 @@ inside SFM's own Python 2.7. No engine binaries are modified.
 
 ## Install
 
+For the one-shot cross-platform installer and the Workshop flow, see
+[`docs/installation.md`](docs/installation.md). The manual setup remains
+available below.
+
 ### 0. Machine configuration (once per machine)
 
 Everything else in the repo is machine-agnostic; per-machine values live
