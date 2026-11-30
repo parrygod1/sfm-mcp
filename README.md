@@ -53,7 +53,12 @@ tool call.
   current positions and rotations.
 - **Pose and animate** - move or rotate a control now, or key an animation over
   time, then read the values back to check them.
-- **Faces** - set and read facial expressions (flexes).
+- **Faces** — set and read facial expressions (flexes).
+- **Bodygroups** — list and switch model parts such as helmets, weapons, and
+  gear.
+- **Materials** — list a model's skins and material names, identify which
+  skin is which variant, switch skins, and override a texture with another
+  asset.
 - **Rigging** - apply SFM's own rigs to models through the real Rig menu. This uses a lot of workarounds.
 - **Model manipulation** - add or remove models, cameras, and lights, and run game
   console commands.
@@ -84,5 +89,6 @@ Detailed usage lives in the docs and in [`agents.md`](agents.md).
 - [Lighting](docs/lighting.md)
 - [Cameras](docs/cameras.md)
 - [Screenshots](docs/screenshots.md)
+- [Sessions](docs/sessions.md)
 - [SFM autostart](docs/sfm-autostart.md)
 - [Crash forensics](docs/crash-forensics.md)

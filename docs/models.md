@@ -117,6 +117,22 @@ applying either script to a real model; see
 For transform locks, the shipped constraint actions, and the experimental
 custom spine-IK rig, see [Constraints and IK findings](constraints-and-ik.md).
 
+## Bodygroups
+
+```
+bodygroup_ops(op="list", anim_set="soldier2_m411")
+bodygroup_ops(op="set", anim_set="soldier2_m411",
+              group="Headwear", value="blank")
+bodygroup_ops(op="set", anim_set="soldier2_m411",
+              group="Chinstrap", value="blank")
+```
+
+`list` shows each bodygroup's index, submodels, base, and current value.
+`set` edits the gameModel's packed body mask; `value` accepts an integer,
+`"blank"`, or `"default"`. `blank` selects the empty submodel, so it is the
+right choice for removing a helmet/hat. Writes are undo-guarded and do not
+edit the MDL file.
+
 ## Template cloning (fallback)
 
 ```

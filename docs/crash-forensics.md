@@ -130,6 +130,30 @@ of the same class of bug.
 - **Lesson:** never call `RemoveKeys` from the bridge. Stale keys must be
   cleaned in the Graph Editor or avoided by using a fresh animation set.
 
+## Crash #7 — 2026-11-30 17:27:25, material/texture reload → access violation
+
+- **Trigger sequence:** a direct `.vmt` text edit was verified, then the
+  bridge ran `mat_reloadmaterial models/ww2gi/i_c_usa_ww2_gi_jacket_2_c`,
+  `mat_reloadtextures`, and `refresh_frame`. SFM died within seconds. The
+  plain-text VMT edit itself was verified before any SFM call, so the reload
+  command sequence is the suspect; `mat_reloadtextures` is the strongest
+  single candidate but is not proven in isolation.
+- **Dump:** `game\sfm_crash_20261130172725_1.mdmp` (`sfm_crash_` prefix —
+  a real access violation, not a Valve assert).
+- **Triage:** exception `0xc0000005`, read of address `0x00000000` at
+  `shaderapidx9.dll+0x1d573`; `eax=0`, `edx=0`, `ecx=3`. EBP chain broken;
+  raw stack scan is module-base noise from the crash handler. The minidump
+  library also warned about PEB parsing, but exception/module facts were
+  recovered normally.
+- **Interpretation:** a renderer/material-reload path dereferenced a null
+  pointer. This is distinct from the DME undo asserts above. No failing call
+  was replayed; SFM was restarted cleanly instead.
+- **Lesson:** do not run `mat_reloadtextures` or `mat_reloadallmaterials`
+  from the bridge. After a `.vmt` edit, always run the targeted
+  `mat_reloadmaterial <relative material path>` instead. That command alone
+  was later used safely on the same material; the crash sequence also
+  included `mat_reloadtextures`, which remains the forbidden step.
+
 ## Working theory — call-context safety classes (revised after crash #4)
 
 | Class | Calls | Evidence |
@@ -139,6 +163,7 @@ of the same class of bug.
 | **FATAL — dual-driver** | channel creation wired onto rig-driven attributes (crash #4) | "error in the undo system" despite a held `CUndoScopeGuard` |
 | **FATAL — undo invariant** | any DME mutation without an active scope guard (crash #3) | "error in the undo system" |
 | **FATAL — UI-mode mutation** | `SetTimelineMode` (crash #2) | assert in timeline switch |
+| **FATAL — texture reload** | `mat_reloadtextures` / `mat_reloadallmaterials`; use `mat_reloadmaterial` instead (crash #7) | null read in shaderapidx9.dll |
 | **FATAL — selection/query** | selection+`GetPosition` with raw dags / `FindDag` kwargs / `.transform` chain (crash #1) | null-deref in ifm.dll |
 | **NO-OP headless** | `sfm.Move`/`Rotate`/`FindDag`/`SelectAll` by name | resolve nothing; returns cleanly, changes nothing |
 

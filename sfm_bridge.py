@@ -840,6 +840,440 @@ def t_get_flex(name, anim_set=None):
 
 
 # ---------------------------------------------------------------------------
+# Material/skin operations (MDL studiohdr parsing, loaded on demand)
+# ---------------------------------------------------------------------------
+MATERIAL_OPS_SCRIPT = os.path.join(MCP_HOME, "tools", "material_ops.py")
+
+
+def _material_ops_ns():
+    """Load tools/material_ops.py, reloading when its file changes."""
+    cached = getattr(__builtin__, "_SFM_MCP_MATERIAL_OPS_NS", None)
+    mtime = (os.path.getmtime(MATERIAL_OPS_SCRIPT)
+             if os.path.isfile(MATERIAL_OPS_SCRIPT) else 0)
+    if cached is not None and cached.get("_mtime") == mtime:
+        return cached
+    ns = {"__name__": "sfm_mcp_material_ops",
+          "__file__": MATERIAL_OPS_SCRIPT}
+    execfile(MATERIAL_OPS_SCRIPT, ns)
+    ns["_mtime"] = mtime
+    _bb_set("_SFM_MCP_MATERIAL_OPS_NS", ns)
+    return ns
+
+
+def _material_resolve_texture(ns, texture):
+    """Resolve a VMT/VTF path to a $basetexture value and verify the VTF."""
+    texture = str(texture or "").strip()
+    if not texture:
+        raise ValueError("texture path/name required")
+    fs = vs.g_pFullFileSystem
+    ext = os.path.splitext(texture)[1].lower()
+    vmt = None
+    if ext == ".vmt":
+        vmt = str(fs.RelativePathToFullPath(texture, "GAME"))
+        if not vmt or not os.path.isfile(vmt):
+            raise ValueError("VMT not found: %s (resolved: %s)" %
+                             (texture, vmt))
+        base = ns["basetexture_from_vmt"](vmt)
+    else:
+        base = ns["normalize_basetexture"](texture)
+    base = ns["normalize_basetexture"](base)
+    vtf_rel = "materials/" + base + ".vtf"
+    vtf = str(fs.RelativePathToFullPath(vtf_rel, "GAME"))
+    if not vtf or not os.path.isfile(vtf):
+        raise ValueError("VTF not found: %s (input %r)" % (vtf_rel, texture))
+    return {
+        "input": texture,
+        "vmt": vmt,
+        "basetexture": base,
+        "vtf": vtf,
+    }
+
+
+def _material_read_overrides(gm):
+    """Read gameModel.materials into simple JSON-safe dicts."""
+    out = []
+    if gm is None or not hasattr(gm, "materials"):
+        return out
+    for material in gm.materials:
+        entry = {}
+        try:
+            entry["name"] = str(material.GetName())
+        except Exception:
+            entry["name"] = None
+        for attr in ("mtlName", "$basetexture", "$detail", "groupName"):
+            try:
+                if material.HasAttribute(attr):
+                    entry[attr] = str(material.GetValue(attr))
+            except Exception:
+                pass
+        out.append(entry)
+    return out
+
+
+def _material_resolve_targets(names, material, families, current):
+    """Resolve the material slots an override should apply to."""
+    specified = str(material or "").strip()
+    if not specified or specified.lower() in ("auto", "current", "primary"):
+        if current is not None and 0 <= current < len(families):
+            candidates = families[current].get("primary", [])
+        elif families:
+            candidates = families[0].get("primary", [])
+        else:
+            candidates = []
+    elif specified.lower() in ("all", "*"):
+        candidates = list(names)
+    else:
+        candidates = [x.strip() for x in specified.split(",") if x.strip()]
+
+    resolved = []
+    for candidate in candidates:
+        if candidate in names:
+            target = candidate
+        else:
+            base = os.path.basename(candidate).lower()
+            exact = [n for n in names if os.path.basename(n).lower() == base]
+            if exact:
+                target = exact[0]
+            else:
+                partial = [n for n in names
+                           if os.path.basename(n).lower().startswith(base)]
+                if len(partial) != 1:
+                    raise ValueError("material not found in MDL: %r" %
+                                     candidate)
+                target = partial[0]
+        if target not in resolved:
+            resolved.append(target)
+    if not resolved:
+        raise ValueError("no material slots selected")
+    return resolved
+
+
+def t_material_ops(op="list_skins", anim_set=None, model_path=None,
+                   skin=None, texture=None, material=None, undoable=True):
+    """Inspect or change a model's materials, skins, and texture overrides.
+
+    list_skins      skin families + material names, read from the MDL file
+    list_materials  all material names in the MDL
+    get_skin        current skin index and selected family
+    set_skin        guarded gameModel.SetSkin(index); Ctrl+Z-able
+    list_overrides  current gameModel.materials entries
+    set_texture     override $basetexture on one/more material slots
+    clear_overrides remove gameModel.materials override entries
+    """
+    op = str(op or "list_skins").strip().lower()
+    allowed = ("list_skins", "list_materials", "get_skin", "set_skin",
+               "list_overrides", "set_texture", "clear_overrides")
+    if op not in allowed:
+        raise ValueError("unsupported op %r (expected: %s)" %
+                         (op, ", ".join(allowed)))
+
+    gm = None
+    target = None
+    if not model_path or op in ("get_skin", "set_skin", "list_overrides",
+                                "set_texture", "clear_overrides"):
+        target = _resolve_anim_set(anim_set)
+        gm = target.gameModel
+        if gm is None:
+            raise RuntimeError("animation set '%s' has no gameModel" %
+                               target.GetName())
+        rel = str(gm.GetModelName())
+    else:
+        rel = str(model_path)
+
+    if os.path.isabs(rel):
+        full = rel
+    else:
+        full = vs.g_pFullFileSystem.RelativePathToFullPath(rel, "GAME")
+    if not full or not os.path.isfile(str(full)):
+        raise ValueError("MDL not found: %s (resolved: %s)" % (rel, full))
+    full = str(full)
+
+    hdr = gm.GetStudioHdr() if gm is not None else None
+    if hdr is None:
+        raise RuntimeError("no studiohdr available for %s" % rel)
+    texture_index = int(hdr.textureindex)
+    num_textures = int(hdr.numtextures)
+    skin_index = int(hdr.skinindex)
+    num_skin_refs = int(hdr.numskinref)
+    num_families = int(hdr.numskinfamilies)
+
+    expected = []
+    for i in range(min(num_textures, 4)):
+        try:
+            expected.append(str(hdr.pTexture(i).pszName()))
+        except Exception:
+            break
+
+    ns = _material_ops_ns()
+    table = ns["material_table"](full, texture_index, num_textures, expected)
+    base = {
+        "op": op,
+        "model": rel,
+        "file": full,
+        "material_count": len(table["names"]),
+        "skin_count": num_families,
+    }
+    if op == "list_materials":
+        base["texture_stride"] = table["stride"]
+        base["materials"] = table["names"]
+        return base
+
+    families = ns["skins_from_table"](
+        table, skin_index, num_skin_refs, num_families)
+    current = int(gm.GetSkin()) if gm is not None else None
+    skin_control = None
+    if target is not None:
+        try:
+            for control in target.controls:
+                if (control is not None and
+                        str(control.GetName()).lower() == "skin"):
+                    skin_control = str(control.GetName())
+                    break
+        except Exception:
+            pass
+    base["current_skin"] = current
+    base["skin_control"] = skin_control
+
+    if op == "list_skins":
+        base["skins"] = families
+        return base
+
+    if op == "get_skin":
+        base["skin"] = current
+        base["selected"] = (families[current]
+                            if current is not None and
+                            0 <= current < len(families) else None)
+        return base
+
+    if op == "list_overrides":
+        base["overrides"] = _material_read_overrides(gm)
+        return base
+
+    if op == "set_texture":
+        if gm is None or target is None:
+            raise RuntimeError("set_texture needs an animation set with "
+                               "a gameModel")
+        texture_info = _material_resolve_texture(ns, texture)
+        targets = _material_resolve_targets(
+            table["names"], material, families, current)
+        file_id = target.GetFileId() if hasattr(target, "GetFileId") else 0
+
+        def _write_texture():
+            if not hasattr(gm, "materials"):
+                gm.AddAttribute("materials", vs.AT_ELEMENT_ARRAY)
+            arr = gm.materials
+            removed = []
+            for i in range(len(arr) - 1, -1, -1):
+                old = arr[i]
+                try:
+                    mtl = str(old.GetValue("mtlName"))
+                except Exception:
+                    mtl = None
+                if mtl in targets:
+                    arr.remove(i)
+                    removed.append(i)
+            added = []
+            for mtl in targets:
+                newmat = vs.CreateElement(
+                    "DmeMaterial", "sfm_mcp texture override", file_id)
+                newmat.SetValue("groupName", "Model textures")
+                newmat.SetValue("mtlName", mtl)
+                newmat.AddAttributeAsString("$basetexture")
+                newmat.SetValue("$basetexture", texture_info["basetexture"])
+                arr.AddToTail(newmat)
+                added.append(str(newmat.GetName()))
+            return {"removed": removed, "added": added}
+
+        out = _with_undo(
+            "sfm-mcp: texture %s -> %s" % (rel, texture_info["basetexture"]),
+            _write_texture, undoable)
+        out.update(base)
+        out["texture"] = texture_info
+        out["targets"] = targets
+        out["overrides"] = _material_read_overrides(gm)
+        return out
+
+    if op == "clear_overrides":
+        if gm is None:
+            raise RuntimeError("clear_overrides needs a gameModel")
+        clear_targets = None
+        if material:
+            clear_targets = _material_resolve_targets(
+                table["names"], material, families, current)
+
+        def _clear():
+            if not hasattr(gm, "materials"):
+                return {"removed": 0}
+            arr = gm.materials
+            removed = []
+            for i in range(len(arr) - 1, -1, -1):
+                old = arr[i]
+                try:
+                    mtl = str(old.GetValue("mtlName"))
+                except Exception:
+                    mtl = None
+                if clear_targets is None or mtl in clear_targets:
+                    arr.remove(i)
+                    removed.append(i)
+            return {"removed": len(removed), "indices": removed}
+
+        out = _with_undo("sfm-mcp: clear texture overrides %s" % rel,
+                         _clear, undoable)
+        out.update(base)
+        out["overrides"] = _material_read_overrides(gm)
+        return out
+
+    if skin is None:
+        raise ValueError("set_skin requires skin=<index>")
+    index = int(skin)
+    if index < 0 or index >= num_families:
+        raise ValueError("skin index %d out of range (0..%d)" %
+                         (index, num_families - 1))
+    if gm is None:
+        raise RuntimeError("set_skin needs an animation set with a gameModel")
+
+    def _write():
+        before = int(gm.GetSkin())
+        gm.SetSkin(index)
+        return {"before": before, "after": int(gm.GetSkin())}
+
+    out = _with_undo("sfm-mcp: set skin %s" % rel, _write, undoable)
+    out.update(base)
+    out["selected"] = families[index]
+    if skin_control:
+        out["note"] = ("a skin control exists; it may override the direct "
+                       "gameModel skin write")
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Bodygroup operations (session-local gameModel body mask)
+# ---------------------------------------------------------------------------
+def _bodygroup_parts(gm):
+    """List MDL bodygroups with their current packed-body values."""
+    body = int(gm.GetBody())
+    parts = []
+    for i in range(int(gm.GetBodyPartCount())):
+        part = gm.GetBodyPart(i)
+        nummodels = int(part.nummodels)
+        base = int(part.base)
+        models = []
+        for j in range(nummodels):
+            try:
+                models.append(str(part.pModel(j).pszName()))
+            except Exception:
+                models.append("")
+        current = (body // base) % nummodels if base and nummodels else None
+        parts.append({
+            "index": i,
+            "name": str(part.pszName()),
+            "nummodels": nummodels,
+            "base": base,
+            "current": current,
+            "models": models,
+        })
+    return parts
+
+
+def _resolve_bodygroup_value(part, value):
+    """Resolve 'blank' / 'default' / integer to a bodygroup submodel index."""
+    if value is None:
+        raise ValueError("bodygroup value required")
+    text = str(value).strip().lower()
+    if text in ("blank", "none", "empty"):
+        for i, name in enumerate(part["models"]):
+            if not name:
+                return i
+        raise ValueError("bodygroup '%s' has no blank submodel" %
+                         part["name"])
+    if text in ("default", "first"):
+        return 0
+    try:
+        index = int(text)
+    except Exception:
+        raise ValueError("bodygroup value must be an int, 'blank', or "
+                         "'default': %r" % value)
+    if index < 0 or index >= part["nummodels"]:
+        raise ValueError("bodygroup '%s' value %d out of range (0..%d)" %
+                         (part["name"], index, part["nummodels"] - 1))
+    return index
+
+
+def t_bodygroup_ops(op="list", anim_set=None, group=None, value=None,
+                    undoable=True):
+    """Inspect or set a model's bodygroups.
+
+    list  show bodygroup names, submodels, and current values
+    set   set `group` (name or index) to `value` (int, 'blank', 'default')
+    """
+    op = str(op or "list").strip().lower()
+    allowed = ("list", "set")
+    if op not in allowed:
+        raise ValueError("unsupported op %r (expected: %s)" %
+                         (op, ", ".join(allowed)))
+
+    target = _resolve_anim_set(anim_set)
+    gm = target.gameModel
+    if gm is None:
+        raise RuntimeError("animation set '%s' has no gameModel" %
+                           target.GetName())
+
+    parts = _bodygroup_parts(gm)
+    result = {
+        "op": op,
+        "anim_set": str(target.GetName()),
+        "model": str(gm.GetModelName()),
+        "body": int(gm.GetBody()),
+    }
+    if op == "list":
+        result["bodygroups"] = parts
+        return result
+
+    if group is None:
+        raise ValueError("set requires group=<name or index>")
+    spec = str(group).strip()
+    match = None
+    for part in parts:
+        if spec.isdigit() and int(spec) == part["index"]:
+            match = part
+            break
+        if spec.lower() == part["name"].lower():
+            match = part
+            break
+    if match is None:
+        for part in parts:
+            if spec.lower() in part["name"].lower():
+                match = part
+                break
+    if match is None:
+        raise ValueError("bodygroup not found: %r (available: %s)" %
+                         (group, ", ".join(p["name"] for p in parts)))
+
+    index = _resolve_bodygroup_value(match, value)
+    body = result["body"]
+    base = int(match["base"])
+    current = int(match["current"])
+    new_body = body - current * base + index * base
+
+    def _write():
+        gm.SetBody(new_body)
+        return {"before": body, "after": int(gm.GetBody())}
+
+    out = _with_undo("sfm-mcp: bodygroup %s=%s" % (match["name"], index),
+                     _write, undoable)
+    out.update(result)
+    out["changed"] = {
+        "group": match["name"],
+        "index": match["index"],
+        "value": index,
+        "model": match["models"][index] or "<blank>",
+        "body": new_body,
+    }
+    out["bodygroups"] = _bodygroup_parts(gm)
+    return out
+
+
+# ---------------------------------------------------------------------------
 # Generic light spawning (session-specific helper, loaded on demand)
 # ---------------------------------------------------------------------------
 LIGHT_SPAWN_SCRIPT = os.path.join(MCP_HOME, "tools", "light_spawn.py")
@@ -1214,6 +1648,8 @@ TOOL_TABLE = {
     "rotate": t_rotate,
     "set_flex": t_set_flex,
     "get_flex": t_get_flex,
+    "material_ops": t_material_ops,
+    "bodygroup_ops": t_bodygroup_ops,
     "run_console_command": t_run_console_command,
     "set_head_time": t_set_head_time,
     "refresh_frame": t_refresh_frame,

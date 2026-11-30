@@ -419,6 +419,51 @@ def get_flex(name: str, anim_set: str = "") -> str:
 
 
 @mcp.tool()
+def material_ops(op: str = "list_skins", anim_set: str = "",
+                 model_path: str = "", skin: int | None = None,
+                 texture: str = "", material: str = "",
+                 undoable: bool = True) -> str:
+    """Inspect or change a model's materials, skins, and texture overrides.
+
+    op:
+      list_skins      list skin families with their material names (default)
+      list_materials  list all material names in the MDL
+      get_skin        read the current skin index and its variant
+      set_skin        set the skin index (undoable by default)
+      list_overrides  read gameModel material overrides
+      set_texture     override $basetexture on the current skin's body/head
+                      materials, or on `material` / "all"
+      clear_overrides remove material overrides
+
+    `texture` may be a .vmt/.vtf path or a basetexture name. Read operations
+    resolve the model from anim_set; write ops need anim_set so they can
+    write the gameModel. model_path is optional for read ops.
+    """
+    return _call_str("material_ops", op=op, anim_set=anim_set or None,
+                     model_path=model_path or None, skin=skin,
+                     texture=texture or None, material=material or None,
+                     undoable=undoable)
+
+
+@mcp.tool()
+def bodygroup_ops(op: str = "list", anim_set: str = "", group: str = "",
+                  value: str = "", undoable: bool = True) -> str:
+    """Inspect or set a model's bodygroups.
+
+    op:
+      list  show bodygroup names, submodels, and current values
+      set   set `group` (name or index) to `value`
+
+    `value` accepts an integer, 'blank', or 'default'. For example, setting
+    a 'Headwear' group to 'blank' removes the hat/helmet submodel. Writes
+    are undoable by default.
+    """
+    return _call_str("bodygroup_ops", op=op, anim_set=anim_set or None,
+                     group=group or None, value=value or None,
+                     undoable=undoable)
+
+
+@mcp.tool()
 def launch_sfm(session: str = "") -> str:
     """Launch SFM directly with -sfm_loadsession to auto-load a session
     (default: the configured DEFAULT_SESSION from config.py). Steam must

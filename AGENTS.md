@@ -8,15 +8,22 @@ which tools to call, and which docs to read before mutating a scene.
 
 Before doing scene work, read the relevant docs:
 
-| Task                             | Read                                                                     |
-| -------------------------------- | ------------------------------------------------------------------------ |
-| Any mutation                     | [docs/api-notes.md](docs/api-notes.md)                                   |
-| Crashes, forbidden APIs          | [docs/crash-forensics.md](docs/crash-forensics.md)                       |
-| Models, rigs, native menu        | [docs/models.md](docs/models.md)                                         |
-| Animation keys and wrap issues   | [docs/animation.md](docs/animation.md)                                   |
-| Lights/cameras                   | [docs/lighting.md](docs/lighting.md), [docs/cameras.md](docs/cameras.md) |
-| Constraints/lock/IK findings     | [docs/constraints-and-ik.md](docs/constraints-and-ik.md)                 |
-| File layout and bridge internals | [docs/architecture.md](docs/architecture.md)                             |
+| Task                               | Read                                                                     |
+| ---------------------------------- | ------------------------------------------------------------------------ |
+| Any mutation                       | [docs/api-notes.md](docs/api-notes.md)                                   |
+| Crashes, forbidden APIs            | [docs/crash-forensics.md](docs/crash-forensics.md)                       |
+| Models, rigs, native menu          | [docs/models.md](docs/models.md)                                         |
+| Materials, skins, texture override | [docs/materials.md](docs/materials.md)                                   |
+| Animation keys and wrap issues     | [docs/animation.md](docs/animation.md)                                   |
+| Lights/cameras                     | [docs/lighting.md](docs/lighting.md), [docs/cameras.md](docs/cameras.md) |
+| Constraints/lock/IK findings       | [docs/constraints-and-ik.md](docs/constraints-and-ik.md)                 |
+| File layout and bridge internals   | [docs/architecture.md](docs/architecture.md)                             |
+
+### Additional docs
+
+This install is Source 2009-era. Use these to check how various source systems work:
+
+- **Console commands** - https://developer.valvesoftware.com/wiki/Console_Command_List
 
 Keep reusable helpers under `tools/`. Tests must use synthetic files only;
 do not copy game assets into the repo.
@@ -57,11 +64,17 @@ do not copy game assets into the repo.
    Read the value back with `get_transform`, `read_pos`, `read_rot`,
    `audit_anim`, or by walking the element tree. For constraints and locks,
    move the driver and confirm the follower actually follows.
+   Run `ping` after changes are completed to ensure SFM didn't crash.
 
 7. **Save final results only when asked**
 
    Do not call `save_session` after the work is done unless the user explicitly
    asks. The pre-change save from step 3 is the only save made by default.
+
+## Opening a different session
+
+Ask before discarding unsaved work. Verify the switch with `session_info` and `ping`.
+Full details are in [Sessions](docs/sessions.md).
 
 ## Tool choice map
 
@@ -76,12 +89,14 @@ do not copy game assets into the repo.
 | Read a logged pose             | `read_pos`, `read_rot`                                                   |
 | Check log health               | `audit_anim`                                                             |
 | Face flexes                    | `set_flex`, `get_flex`                                                   |
+| Bodygroups                     | `bodygroup_ops` (`list`, `set`)                                          |
 | Native rig menu                | `apply_native_rig`, `anim_set_select_status`                             |
 | Create / clone / delete models | `create_model`, `spawn_model`, `remove_model`, `list_models`             |
 | Cameras and lights             | `spawn_camera`, `remove_camera`, `spawn_light`, `remove_light`, `list_*` |
 | Game commands                  | `run_console_command`                                                    |
 | Capture viewport               | `screenshot_window`                                                      |
 | Launch SFM                     | `launch_sfm`                                                             |
+| Open another running session   | `execute_python` + `sfmApp.OpenDocument(filename=...)`                   |
 | Last resort only               | `execute_python`                                                         |
 
 If a tool definition changes, reconnect the MCP server so the client rebuilds
@@ -106,6 +121,11 @@ its tool list.
 - Use sparse rotation keys for long turns; sample around ±180° wrap points.
 - `execute_python` is arbitrary code execution inside SFM and is the
   highest-risk tool.
+- Before editing direct asset files such as `.mdl`, `.vmt`, `.vtf`, `.pcf`, `.wav`,
+  or default SFM `.py` scripts, ask for approval.
+- After changing a `.vmt`, always run
+  `mat_reloadmaterial <relative material path>` from the bridge console tool.
+  Never use `mat_reloadtextures` or `mat_reloadallmaterials` for this.
 - Do not not edit global client configs.
 
 ## Launch and window handling
@@ -162,6 +182,7 @@ A failed bridge call may still leave SFM dead. If the bridge drops:
 4. Triage with `python tools/analyze_mdmp.py <dump.mdmp>`.
 5. Do not replay uncertain analysis. Do not restart and immediately repeat the
    same failing call.
+6. Ask user for approval to run SFM with the last opened session.
 
 ## Installer and runtime notes
 
