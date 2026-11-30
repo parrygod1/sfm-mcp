@@ -15,6 +15,10 @@ Generic MDL creation and native template cloning, backed by
 
 ## Generic creation (preferred)
 
+Before creating a model, make sure a map is loaded and that the map file
+actually exists (for example `maps/stage_big.bsp`). Spawning into a truly
+empty scene can fault inside `AddBones`.
+
 ```
 create_model(name="spy2",
              model_path="models/player/spy.mdl",
@@ -78,6 +82,32 @@ with custom names won't be forced into Valve's default groups.
   `CheckStateRole` (off/on), without mouse input or raw `visible` writes.
   Model deletion refreshes through the native Cameras group eye icon.
 - All writes are inside one `vs.CUndoScopeGuard`.
+
+## Native rigs through the Animation Set Editor
+
+```
+apply_native_rig(anim_set="heavy1", rig_script="rig_biped_simple")
+```
+
+`apply_native_rig` is the saved form of the GUI selection path validated
+across eight rigged player models.
+
+- **How:** re-wrap `CQAnimationSetControlTree` as `QTreeView`, scroll to the
+  named row, read its exact `visualRect()`, map the rect centre to global
+  coordinates, send real Qt-positioned `mouse_event` left/right clicks, then
+  trigger `AnimationSet Editor Menu -> Rig -> <rig_script>` from a
+  `QTimer`-deferred `QMenu` event filter.
+- **Why:** fixed pixel offsets break as soon as an earlier rig expands its
+  row; direct `QItemSelectionModel` mutation crashed SFM; and the native
+  `QAction` carries the correct animation-set context that
+  `sfm.GetCurrentAnimationSet()` does not expose from the bridge.
+
+It needs approval because it takes control of the mouse. It validates the
+script name and confirms the file through SFM's mounted filesystem before any
+GUI input. The call returns
+scheduling info immediately; verify with
+`list_dags(anim_set="heavy1")` — a successful rig has 23 `rig_` controls and
+4 `ikConstraint` entries. `anim_set_select_status` reports pending state.
 
 ## Template cloning (fallback)
 

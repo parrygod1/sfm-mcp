@@ -25,6 +25,7 @@ import time
 from PIL import Image, ImageGrab
 
 from mcp.server.mcpserver import MCPServer
+from mcp.types import ToolAnnotations
 
 # Machine-specific values come from config.py next to this file
 # (see config.example.py). Environment variables override.
@@ -135,6 +136,8 @@ Workflow tips:
   full/long turns and sample read_rot around wrap points.
 - Selection-based engine queries can crash SFM (see
   docs/crash-forensics.md); prefer the element-tree tools.
+- `apply_native_rig` applies SFM's native Rig menu. It needs approval because
+  it takes control of the mouse; verify with `list_dags`.
 - Spawned models, cameras and lights refresh through the native Animation
   Set Editor eye-icon role; no manual visibility toggle is needed. If the
   editor row is still queued, ui_refresh.queued is true and a one-shot Qt
@@ -561,6 +564,33 @@ def remove_model(name: str) -> str:
 def list_models() -> str:
     """List DmeGameModel elements in the scene."""
     return _call_str("list_models")
+
+
+# Requires approval: this tool takes control of the mouse. Details in docs.
+@mcp.tool(
+    title="Apply a native SFM rig",
+    description=(
+        "Apply SFM's native Rig menu to an animation set. Requires approval "
+        "because it takes control of the mouse."
+    ),
+    annotations=ToolAnnotations(
+        title="Native SFM rig (GUI menu)",
+        readOnlyHint=False,
+        destructiveHint=True,
+        idempotentHint=False,
+        openWorldHint=True,
+    ),
+)
+def apply_native_rig(anim_set: str, rig_script: str = "rig_biped_simple",
+                     wait_ms: int = 2500) -> str:
+    return _call_str("apply_native_rig", anim_set=anim_set,
+                     rig_script=rig_script, wait_ms=wait_ms)
+
+
+@mcp.tool()
+def anim_set_select_status() -> str:
+    """Read-only status of a deferred native Animation Set Editor action."""
+    return _call_str("anim_set_select_status")
 
 
 @mcp.tool()

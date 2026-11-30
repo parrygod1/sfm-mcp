@@ -67,11 +67,26 @@ def _resolve_model_file(model_path, fullpath=""):
     # usermod and Workshop/VPK search path for this installation.
     try:
         filesystem = vs.g_pFullFileSystem
-        if filesystem.FileExists(model_path):
-            resolved = filesystem.RelativePathToFullPath(model_path)
-            resolved = str(resolved)
-            if os.path.isfile(resolved):
-                return resolved
+        # Source's default search path is not the mounted GAME path; without
+        # an explicit path ID loose TF/usermod/Workshop models are missed.
+        for path_id in ("GAME", None):
+            try:
+                if path_id:
+                    exists = filesystem.FileExists(model_path, path_id)
+                else:
+                    exists = filesystem.FileExists(model_path)
+                if not exists:
+                    continue
+                if path_id:
+                    resolved = filesystem.RelativePathToFullPath(model_path,
+                                                                  path_id)
+                else:
+                    resolved = filesystem.RelativePathToFullPath(model_path)
+                resolved = str(resolved)
+                if os.path.isfile(resolved):
+                    return resolved
+            except Exception:
+                continue
     except Exception:
         pass
     return ""
@@ -366,6 +381,8 @@ def create_model_from_mdl(name, model_path, fullpath="",
         # initializes its renderer from modelName. Attaching an unnamed model
         # dereferences a null MDL context and can terminate SFM.
         model.SetValue("modelName", model_path)
+        # Explicit fullpath is the one stable way to point DmeGameModel at a
+        # loose MDL for AddBones from the bridge pump.
         if fullpath:
             model.SetValue("fullpath", str(fullpath))
         model.SetValue("body", 0)

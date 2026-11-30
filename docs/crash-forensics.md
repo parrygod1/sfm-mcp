@@ -115,6 +115,21 @@ of the same class of bug.
   [animation](animation.md)). Curve types must be managed through the
   Graph Editor UI, not read via script.
 
+## Crash #6 — 2026-11-30 08:05:25, `CDmeLog.RemoveKeys(t0, t1)` → assert
+
+- **Trigger:** `log.RemoveKeys(t_at(0), t_at(6))` on a
+  `DmeQuaternionLog` from the bridge, while testing sparse key-range
+  replacement. The socket closed and the process exited immediately.
+- **Dump:** `game\sfm_assert_20261130080525_1.mdmp` (assert-style dump,
+  no exception record; no human-readable assert string in the dump).
+- **Triage:** only `tier0.dll` / `vstdlib.dll` assert frames; no useful
+  movieobjects frames, consistent with an engine-level log/undo invariant
+  rather than a Python-side error. The call was NOT inside an undo guard
+  in the probe, but given crash #3 and the immediate termination it is
+  classified as forbidden for bridge use.
+- **Lesson:** never call `RemoveKeys` from the bridge. Stale keys must be
+  cleaned in the Graph Editor or avoided by using a fresh animation set.
+
 ## Working theory — call-context safety classes (revised after crash #4)
 
 | Class | Calls | Evidence |

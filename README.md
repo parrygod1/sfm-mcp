@@ -99,6 +99,7 @@ list is built when the server process imports the module.
 | `spawn_camera` / `remove_camera` / `list_cameras` | Native-structure cameras with 9 controls and a channels clip |
 | `create_model` | Create any MDL from scratch with bones, bind pose, flexes and validated groups |
 | `spawn_model` / `remove_model` / `list_models` | Clone UI-created model templates with native bones/controls/clips |
+| `apply_native_rig` | Select by exact row geometry and trigger SFM's native Rig menu (approval required) |
 | `screenshot_window` | Windows GDI capture of the SFM window |
 | `launch_sfm` | Launch SFM with a session auto-loaded (asks approval first) |
 | `execute_python` | Arbitrary Python 2.7 inside SFM (escape hatch) |
@@ -116,6 +117,9 @@ See [docs/lighting.md](docs/lighting.md) for light usage,
   process even though a failing bridge call is caught.
 - **All mutations are undo-guarded** (`vs.CUndoScopeGuard`); one tool call
   is one Ctrl+Z entry. Unguarded DME writes assert SFM's undo system.
+- **Native rigs need approval.** `apply_native_rig` takes control of the mouse
+  to use SFM's own Rig menu. It is marked destructive; details are in
+  [docs/models.md](docs/models.md).
 - **Native refresh for spawned elements.** Models, cameras and lights toggle
   their Animation Set Editor eye-icon role off/on programmatically after
   creation, so the viewport notices them without a manual click or mouse.

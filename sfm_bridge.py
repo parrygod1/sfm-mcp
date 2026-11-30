@@ -1007,6 +1007,37 @@ def t_list_models():
 
 
 # ---------------------------------------------------------------------------
+# Native Animation Set Editor rig menu (GUI-driven; MCP approval required
+# because it takes control of the mouse)
+# ---------------------------------------------------------------------------
+ANIM_SET_SELECT_SCRIPT = os.path.join(MCP_HOME, "tools",
+                                      "animation_set_select.py")
+
+
+def _anim_set_select_ns(refresh_script=False):
+    ns = getattr(__builtin__, "_SFM_MCP_ANIM_SET_SELECT_NS", None)
+    if ns is None or refresh_script:
+        ns = {"__name__": "sfm_mcp_anim_set_select",
+              "__file__": ANIM_SET_SELECT_SCRIPT}
+        execfile(ANIM_SET_SELECT_SCRIPT, ns)
+        _bb_set("_SFM_MCP_ANIM_SET_SELECT_NS", ns)
+    return ns
+
+
+def t_apply_native_rig(anim_set, rig_script="rig_biped_simple",
+                       wait_ms=2500, refresh_script=False):
+    """Apply SFM's native Rig menu. Takes control of the mouse; verify with
+    list_dags()."""
+    return _anim_set_select_ns(refresh_script)["apply_native_rig"](
+        str(anim_set), str(rig_script), int(wait_ms))
+
+
+def t_anim_set_select_status():
+    """Status of a deferred native Animation Set Editor operation."""
+    return _anim_set_select_ns()["pending_status"]()
+
+
+# ---------------------------------------------------------------------------
 # Generic animation keying (session-specific helper, loaded on demand)
 # ---------------------------------------------------------------------------
 ANIMATE_SCRIPT = os.path.join(MCP_HOME, "tools", "animate.py")
@@ -1197,6 +1228,8 @@ TOOL_TABLE = {
     "create_model": t_create_model,
     "remove_model": t_remove_model,
     "list_models": t_list_models,
+    "apply_native_rig": t_apply_native_rig,
+    "anim_set_select_status": t_anim_set_select_status,
     "animate_rot": t_animate_rot,
     "animate_pos": t_animate_pos,
     "animate_value": t_animate_value,
