@@ -422,6 +422,7 @@ def get_flex(name: str, anim_set: str = "") -> str:
 def material_ops(op: str = "list_skins", anim_set: str = "",
                  model_path: str = "", skin: int | None = None,
                  texture: str = "", material: str = "",
+                 params: str = "", key: str = "", value: str = "",
                  undoable: bool = True) -> str:
     """Inspect or change a model's materials, skins, and texture overrides.
 
@@ -433,15 +434,21 @@ def material_ops(op: str = "list_skins", anim_set: str = "",
       list_overrides  read gameModel material overrides
       set_texture     override $basetexture on the current skin's body/head
                       materials, or on `material` / "all"
+      set_param       set arbitrary VMT params on `material` / "all" /
+                      comma-separated material names
       clear_overrides remove material overrides
 
     `texture` may be a .vmt/.vtf path or a basetexture name. Read operations
     resolve the model from anim_set; write ops need anim_set so they can
     write the gameModel. model_path is optional for read ops.
+
+    For `set_param`, pass either `params` (JSON object mapping VMT keys to
+    string values) or a single `key` + `value` pair.
     """
     return _call_str("material_ops", op=op, anim_set=anim_set or None,
                      model_path=model_path or None, skin=skin,
                      texture=texture or None, material=material or None,
+                     params=params or None, key=key or None, value=value or None,
                      undoable=undoable)
 
 

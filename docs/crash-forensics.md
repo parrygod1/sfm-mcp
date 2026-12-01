@@ -154,18 +154,123 @@ of the same class of bug.
   was later used safely on the same material; the crash sequence also
   included `mat_reloadtextures`, which remains the forbidden step.
 
-## Working theory — call-context safety classes (revised after crash #4)
+## Crash #8 — 2026-12-01 06:25:45 / 06:30:17, typed override attributes + live material writes → shaderapidx9 AV
+
+- **Trigger sequence:** after a session restart, typed DME attributes
+  (bool/float/color) were created on *newly created, unnamed* `DmeMaterial`
+  override elements, then `IMaterial.ColorModulate(5,5,5)` + `Refresh()`
+  were called on the live shirt materials. SFM died on the next evaluated
+  frame (two dumps in this window, identical fault).
+- **Dumps:** `sfm_crash_202612 1062544_1.mdmp`, `sfm_crash_202612 1063017_1.mdmp`.
+- **Triage:** `0xc0000005` read at `shaderapidx9.dll+0x2f3ac`, target
+  `0x000001ce` / `0x000001e7` (near-null + offset).
+- **Interpretation:** the renderer choked on material state that mixed
+  typed override attributes with direct material-var writes. Never replayed.
+- **Lesson:** do not mix `IMaterial` runtime writes (`ColorModulate`,
+  `SetValueAutodetectType`) with typed override attributes, and do not call
+  `IMaterial.Refresh()` from the bridge.
+
+## Crash #9 — 2026-12-01 06:43:00, wrong-typed attribute → DEP jump
+
+- **Trigger:** an `AT_VECTOR3` `$color2` attribute was added to a freshly
+  created, *unnamed* `DmeMaterial` element (no `name` attribute), then a
+  frame was rendered.
+- **Dump:** `sfm_crash_202612 1064259_1.mdmp`.
+- **Triage:** `0xc0000005`/DEP, `eip=0x00000067` (unmapped) — a call
+  through a garbage function pointer.
+- **Interpretation:** the wrong DME type for a material var corrupts the
+  material's var table. Both the type and the element's `name` attribute
+  matter: typed attributes are only proven safe on the *existing named*
+  override elements SFM's *Add Override Materials* UI creates.
+- **Lesson:** never create new override elements with typed attributes from
+  the bridge; add typed attributes to existing named elements only.
+
+## Crash #10 — 2026-12-01 06:56:29, unguarded probe → undo-system assert
+
+- **Trigger:** `vs.CreateElement('DmeMaterial', ...)` + `AddAttribute` +
+  `SetValue(color24)` on a throwaway element — **outside any
+  `CUndoScopeGuard`** — merely to inspect types.
+- **Dump:** `sfm_assert_202612 1065628_1.mdmp` (assert-style, tier0/vstdlib).
+- **Lesson:** even read-only-looking probes that create elements assert the
+  undo system. Every element write needs a guard (extends crash #3).
+
+## Crash #11 — 2026-12-01 07:08:33, many channels on one control → shaderapidx9 AV
+
+- **Trigger:** 22 `DmeChannel`s all taking input from one control and
+  writing one material each; the user moved the slider and SFM died within
+  a second ("it worked for a split second").
+- **Dump:** `sfm_crash_202612 1070832_1.mdmp`.
+- **Triage:** `0xc0000005` read at `shaderapidx9.dll+0x2f3ac` (same RVA as
+  crash #8).
+- **Interpretation:** either the default channel mode or 22 channels
+  writing material vars per frame is unsupported. Note that SFM channels
+  are one-in/one-out; fan-out belongs in a `DmeConnectionOperator`.
+- **Lesson:** one control → one channel → one output, or a connection
+  operator. The channel-mode-3 rebuild alone was *not* proven safe either
+  (see crash #12 window).
+
+## Crash #12 — 2026-12-01 07:17:36, unguarded control write → undo-system assert
+
+- **Trigger:** `ctrl.SetValue('value', 1.0)` on a `DmElement` control with
+  no undo scope guard.
+- **Dump:** `sfm_assert_202612 1071736_1.mdmp`.
+- **Lesson:** control values are DME attributes; the undo-guard rule is
+  absolute (same class as crashes #3/#10).
+
+## Crash #13 — 2026-12-01 07:24:43, per-material cloak controls → unmapped eip
+
+- **Trigger:** after a rebuild with 22 per-material controls/channels
+  (mode 3), SFM died while the user interacted with the controls.
+- **Dump:** `sfm_crash_202612 1072442_1.mdmp`.
+- **Triage:** `0xc0000005`, `eip` unmapped. Trigger not isolated; not
+  replayed. Superseded by the connection-operator setup (below).
+
+## Crash #14 — 2026-12-01 07:28:34, unguarded CreateElement probe → assert
+
+- **Trigger:** `vs.CreateElement('DmeConnectionOperator', ...)` used as a
+  method-list probe outside an undo guard.
+- **Dump:** `sfm_assert_202612 1072833_1.mdmp`.
+- **Lesson:** same undo-invariant class as #10/#12.
+
+## Crash #15 — 2026-12-01 07:33:59, runtime `$cloakpassenabled` writes → shaderapidx9 AV
+
+- **Trigger:** `IMaterialVar.SetValueAutodetectType('1')` on
+  `$cloakpassenabled` for all 22 override materials (many of whose VMTs do
+  not define the key), combined with the working cloak control/connection.
+- **Dump:** `sfm_crash_202612 1073358_1.mdmp`.
+- **Triage:** `0xc0000005` at `shaderapidx9.dll+0x3415d`.
+- **Interpretation:** toggling a shader-combo key at runtime on materials
+  whose VMT lacks it destabilizes the renderer. Without the runtime writes
+  (retry on the user's request) the same setup ran stable and survived
+  saves, tests and frame refreshes.
+- **Lesson:** do not write `$cloakpassenabled`/combo keys at runtime. The
+  key must come from the VMT; visuals will only cloak for VMT-enabled
+  materials unless the user approves asset edits.
+
+## Proven-safe counter-example — cloak via connection operator (2026-12-01 ~07:36)
+
+Guarded sequence that ran clean end to end: typed override params
+(`$cloakfactor` float, `$cloakcolortint` color, `$detailframe` int,
+`$detailblendfactor` float, `$colortint_tmp` vector3), one `cloak` control
+(`sfmUtils.CreateControlledValue`), one `DmeConnectionOperator`
+(`sfmUtils.CreateConnection`) with 22 `AddOutput`s, control added via
+`FindOrAddControlGroup('Cloak').AddControl`, guarded value test + timeline
+re-evaluation, session save. Wrapped in `tools/material_anim.py`.
+
+## Working theory — call-context safety classes (revised after crash #15)
 
 | Class | Calls | Evidence |
 |---|---|---|
 | **SAFE from pump** | element-tree reads, attribute reads, `ExecuteGameCommand`, `ProcessEvents`, head time, session queries | many repeated successes |
 | **SAFE + VISIBLE** | guarded `log.SetKey` on EXISTING channels (camera canary: position −30z, render moved, undoable) | 2026-11-29 ~10:45 |
+| **SAFE + VISIBLE (materials)** | guarded `CreateControlledValue` + `CreateConnection` (`DmeConnectionOperator.AddOutput` to override materials) + guarded control-value write + timeline re-eval; slider renders, session-saveable | 2026-12-01 cloak setup |
 | **FATAL — dual-driver** | channel creation wired onto rig-driven attributes (crash #4) | "error in the undo system" despite a held `CUndoScopeGuard` |
-| **FATAL — undo invariant** | any DME mutation without an active scope guard (crash #3) | "error in the undo system" |
+| **FATAL — undo invariant** | any DME mutation without an active scope guard, incl. element-creating probes (crashes #3, #10, #12, #14) | tier0/vstdlib assert dumps |
 | **FATAL — UI-mode mutation** | `SetTimelineMode` (crash #2) | assert in timeline switch |
 | **FATAL — texture reload** | `mat_reloadtextures` / `mat_reloadallmaterials`; use `mat_reloadmaterial` instead (crash #7) | null read in shaderapidx9.dll |
+| **FATAL — material shader tampering** | `IMaterial.Refresh()`/`ColorModulate` mixed with typed overrides (crashes #8/#9); runtime combo-key writes like `$cloakpassenabled` on VMTs lacking it (crash #15); many channels writing material vars (crash #11) | AVs in shaderapidx9.dll / DEP jump |
 | **FATAL — selection/query** | selection+`GetPosition` with raw dags / `FindDag` kwargs / `.transform` chain (crash #1) | null-deref in ifm.dll |
-| **NO-OP headless** | `sfm.Move`/`Rotate`/`FindDag`/`SelectAll` by name | resolve nothing; returns cleanly, changes nothing |
+| **NO-OP headless** | `sfm.Move`/`Rotate`/`FindDag`/`SelectAll`/`CreateAnimationSet` by name | resolve nothing; returns cleanly, changes nothing |
 
 **Mutation rule for the bridge:** all mutations run inside an undo
 scope guard, target only attributes whose single driver is the channel

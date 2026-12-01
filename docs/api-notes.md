@@ -31,6 +31,8 @@ command-layer calls.
 
 All mutations must be inside `vs.CUndoScopeGuard` — an unguarded attribute
 write asserts SFM's undo system (Valve's own requirement in `vsUtils.noUndo()`).
+This includes throwaway probes such as creating an element via
+`vs.CreateElement` just to inspect its methods.
 
 | Path | Durable | Rendered | Safe |
 |---|---|---|---|
@@ -52,6 +54,22 @@ Consequences in the tools:
 - Creating a channel onto a rig-driven bone transform asserts the undo
   system even with a guard held (dual-driver conflict). That path is not
   attempted.
+- **Material overrides:** a `DmeChannel` has exactly one output — driving N
+  materials from one control needs a `DmeConnectionOperator`
+  (`sfmUtils.CreateConnection` + `AddOutput` per material). Channels not
+  referenced by a control's `channel` attribute never evaluate; connection
+  operator outputs apply on the next evaluated frame (force with
+  `SetHeadTimeInFrames(GetHeadTimeInFrames())` + a frame pump).
+  `sfmUtils.CreateControlledValue` / `CreateConnection` /
+  `AddAttributeToElement` / `FindOrAddControlGroup` all work from the
+  bridge (live-proven); `tools/material_anim.py` wraps them.
+- **Runtime material-var writes** (`IMaterialVar.SetValueAutodetectType`,
+  e.g. `$color2`) are in-memory only and are discarded when SFM rebuilds
+  overridden materials from the VMT at render time. Shader-combo keys
+  (`$cloakpassenabled`, `$emissiveblendenabled`) can only come from the
+  VMT. Setting typed DME attributes of the wrong kind, or calling
+  `IMaterial.Refresh()` on a live material, has crashed SFM in
+  `shaderapidx9.dll`.
 
 ## Time, logs, undo
 

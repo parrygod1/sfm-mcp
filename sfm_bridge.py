@@ -889,8 +889,13 @@ def _material_resolve_texture(ns, texture):
     }
 
 
-def _material_read_overrides(gm):
+def _material_read_overrides(gm, keys=None):
     """Read gameModel.materials into simple JSON-safe dicts."""
+    attrs = ["mtlName", "groupName", "$basetexture", "$detail"]
+    for key in (keys or []):
+        key = str(key)
+        if key not in attrs:
+            attrs.append(key)
     out = []
     if gm is None or not hasattr(gm, "materials"):
         return out
@@ -900,13 +905,53 @@ def _material_read_overrides(gm):
             entry["name"] = str(material.GetName())
         except Exception:
             entry["name"] = None
-        for attr in ("mtlName", "$basetexture", "$detail", "groupName"):
+        for attr in attrs:
             try:
                 if material.HasAttribute(attr):
                     entry[attr] = str(material.GetValue(attr))
             except Exception:
                 pass
         out.append(entry)
+    return out
+
+
+def _material_full_names(hdr, names):
+    """Expand MDL texture names into engine material names.
+
+    Some models store the full material path in the texture name (TF2
+    player models). Others store only the basename and a separate
+    cdtexture path (workshop models). The override system needs the
+    full path, so build it the same way SFM's proxy-slider script does.
+    """
+    if hdr is None or not names:
+        return list(names)
+    try:
+        count = int(hdr.numcdtextures)
+    except Exception:
+        count = 0
+    path = None
+    for i in range(count):
+        try:
+            candidate = str(hdr.pCdtexture(i)).replace("\\", "/").strip()
+        except Exception:
+            continue
+        if candidate:
+            if not candidate.endswith("/"):
+                candidate += "/"
+            path = candidate
+            break
+    out = []
+    for name in names:
+        name = str(name)
+        if "/" in name or "\\" in name or path is None:
+            out.append(name)
+            continue
+        combined = path + name
+        if combined.startswith(path + path):
+            combined = combined[len(path):]
+        if combined.startswith("/"):
+            combined = combined[1:]
+        out.append(combined)
     return out
 
 
@@ -948,8 +993,34 @@ def _material_resolve_targets(names, material, families, current):
     return resolved
 
 
+def _parse_material_params(params=None, key=None, value=None):
+    """Parse set_param values from a JSON object or a key/value pair."""
+    values = {}
+    if params:
+        try:
+            data = json.loads(str(params))
+        except Exception as exc:
+            raise ValueError("params must be a JSON object: %s" % exc)
+        if not isinstance(data, dict):
+            raise ValueError("params must be a JSON object, got %s" %
+                             type(data).__name__)
+        for name, item in data.items():
+            values[str(name)] = str(item)
+    if key:
+        name = str(key).strip()
+        if not name.startswith("$"):
+            name = "$" + name
+        if value is None:
+            raise ValueError("set_param requires value when key is given")
+        values[name] = str(value)
+    if not values:
+        raise ValueError("set_param requires params JSON or key/value")
+    return values
+
+
 def t_material_ops(op="list_skins", anim_set=None, model_path=None,
-                   skin=None, texture=None, material=None, undoable=True):
+                   skin=None, texture=None, material=None, params=None,
+                   key=None, value=None, undoable=True):
     """Inspect or change a model's materials, skins, and texture overrides.
 
     list_skins      skin families + material names, read from the MDL file
@@ -958,11 +1029,12 @@ def t_material_ops(op="list_skins", anim_set=None, model_path=None,
     set_skin        guarded gameModel.SetSkin(index); Ctrl+Z-able
     list_overrides  current gameModel.materials entries
     set_texture     override $basetexture on one/more material slots
+    set_param       set arbitrary VMT params on one/more material slots
     clear_overrides remove gameModel.materials override entries
     """
     op = str(op or "list_skins").strip().lower()
     allowed = ("list_skins", "list_materials", "get_skin", "set_skin",
-               "list_overrides", "set_texture", "clear_overrides")
+               "list_overrides", "set_texture", "set_param", "clear_overrides")
     if op not in allowed:
         raise ValueError("unsupported op %r (expected: %s)" %
                          (op, ", ".join(allowed)))
@@ -970,7 +1042,7 @@ def t_material_ops(op="list_skins", anim_set=None, model_path=None,
     gm = None
     target = None
     if not model_path or op in ("get_skin", "set_skin", "list_overrides",
-                                "set_texture", "clear_overrides"):
+                                "set_texture", "set_param", "clear_overrides"):
         target = _resolve_anim_set(anim_set)
         gm = target.gameModel
         if gm is None:
@@ -1006,6 +1078,7 @@ def t_material_ops(op="list_skins", anim_set=None, model_path=None,
 
     ns = _material_ops_ns()
     table = ns["material_table"](full, texture_index, num_textures, expected)
+    full_names = _material_full_names(hdr, table["names"])
     base = {
         "op": op,
         "model": rel,
@@ -1016,6 +1089,7 @@ def t_material_ops(op="list_skins", anim_set=None, model_path=None,
     if op == "list_materials":
         base["texture_stride"] = table["stride"]
         base["materials"] = table["names"]
+        base["full_materials"] = full_names
         return base
 
     families = ns["skins_from_table"](
@@ -1055,7 +1129,7 @@ def t_material_ops(op="list_skins", anim_set=None, model_path=None,
                                "a gameModel")
         texture_info = _material_resolve_texture(ns, texture)
         targets = _material_resolve_targets(
-            table["names"], material, families, current)
+            full_names, material, families, current)
         file_id = target.GetFileId() if hasattr(target, "GetFileId") else 0
 
         def _write_texture():
@@ -1093,13 +1167,60 @@ def t_material_ops(op="list_skins", anim_set=None, model_path=None,
         out["overrides"] = _material_read_overrides(gm)
         return out
 
+    if op == "set_param":
+        if gm is None or target is None:
+            raise RuntimeError("set_param needs an animation set with "
+                               "a gameModel")
+        param_values = _parse_material_params(params, key, value)
+        targets = _material_resolve_targets(
+            full_names, material, families, current)
+        file_id = target.GetFileId() if hasattr(target, "GetFileId") else 0
+
+        def _write_param():
+            if not hasattr(gm, "materials"):
+                gm.AddAttribute("materials", vs.AT_ELEMENT_ARRAY)
+            arr = gm.materials
+            touched = []
+            for mtl in targets:
+                material_element = None
+                for element in arr:
+                    try:
+                        existing = str(element.GetValue("mtlName"))
+                    except Exception:
+                        existing = None
+                    if existing == mtl:
+                        material_element = element
+                        break
+                if material_element is None:
+                    material_element = vs.CreateElement(
+                        "DmeMaterial", "sfm_mcp material override", file_id)
+                    material_element.SetValue("groupName", "Model textures")
+                    material_element.SetValue("mtlName", mtl)
+                    arr.AddToTail(material_element)
+                for name, item in param_values.items():
+                    if not material_element.HasAttribute(name):
+                        material_element.AddAttributeAsString(name)
+                    material_element.SetValue(name, item)
+                touched.append(str(material_element.GetName()))
+            return {"targets": targets, "elements": touched,
+                    "values": param_values}
+
+        out = _with_undo("sfm-mcp: material params on %s" % rel,
+                         _write_param, undoable)
+        out.update(base)
+        out["targets"] = targets
+        out["params"] = param_values
+        out["overrides"] = _material_read_overrides(
+            gm, list(param_values.keys()))
+        return out
+
     if op == "clear_overrides":
         if gm is None:
             raise RuntimeError("clear_overrides needs a gameModel")
         clear_targets = None
         if material:
             clear_targets = _material_resolve_targets(
-                table["names"], material, families, current)
+                full_names, material, families, current)
 
         def _clear():
             if not hasattr(gm, "materials"):

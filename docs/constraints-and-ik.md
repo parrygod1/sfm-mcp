@@ -112,6 +112,3 @@ removed the resulting null control entry.
 
 - SFM must be restored, not minimized, when a mouse/menu tool is triggered.
   A minimized window made the menu action match but not fire.
-- `launch_sfm` can hit `WinError 740`; an elevated
-  `Start-Process ... -Verb RunAs` launch works. It must be minimized after
-  launch and restored only for mouse work.

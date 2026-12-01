@@ -77,4 +77,4 @@ Options:
 3. **`launch_sfm` MCP tool** — same guarded launch through the toolset.
    The agent asks for approval before calling it.
 
-For switching documents while SFM is already running, see [Sessions](sessions.md).
+`launch_sfm` can hit `WinError 740`; an elevated `Start-Process ... -Verb RunAs` launch works.

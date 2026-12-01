@@ -24,6 +24,7 @@ Before doing scene work, read the relevant docs:
 This install is Source 2009-era. Use these to check how various source systems work:
 
 - **Console commands** - https://developer.valvesoftware.com/wiki/Console_Command_List
+- **Material parameters** - (https://developer.valvesoftware.com/wiki/Category:Material_System)
 
 Keep reusable helpers under `tools/`. Tests must use synthetic files only;
 do not copy game assets into the repo.
@@ -90,6 +91,8 @@ Full details are in [Sessions](docs/sessions.md).
 | Check log health               | `audit_anim`                                                             |
 | Face flexes                    | `set_flex`, `get_flex`                                                   |
 | Bodygroups                     | `bodygroup_ops` (`list`, `set`)                                          |
+| Material overrides / skins     | `material_ops` (`list_*`, `set_*`, `clear_overrides`)                    |
+| Animatable material params     | `execute_python` + `tools/material_anim.py` (pattern in docs/materials.md) |
 | Native rig menu                | `apply_native_rig`, `anim_set_select_status`                             |
 | Create / clone / delete models | `create_model`, `spawn_model`, `remove_model`, `list_models`             |
 | Cameras and lights             | `spawn_camera`, `remove_camera`, `spawn_light`, `remove_light`, `list_*` |
