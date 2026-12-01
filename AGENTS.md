@@ -4,9 +4,28 @@ This is the operational guide for agents using this repository. `README.md`
 is intentionally short and user-facing; this file explains how to work safely,
 which tools to call, and which docs to read before mutating a scene.
 
+## Skills first
+
+The step-by-step procedures from the docs below are encoded as portable
+agent skills in `.agents/skills/<skill-id>/SKILL.md` (SKILL.md + frontmatter
+format; harness-agnostic). Load the relevant skill by its ID **before**
+scene work through your harness's skill mechanism, and follow it exactly:
+
+| Skill                    | Use when                                            |
+| ------------------------ | --------------------------------------------------- |
+| `sfm-crash-triage`       | the bridge drops or SFM crashes                     |
+| `sfm-material-overrides` | skins, textures, material parameters                |
+| `sfm-material-animation` | animatable material controls (cloak-style sliders)  |
+| `sfm-animation`          | keying transforms / flexes, audits, wrap sampling   |
+| `sfm-create-models`      | creating, cloning, removing models                  |
+| `sfm-create-lights`      | lights                                              |
+| `sfm-create-cameras`     | cameras                                             |
+| `sfm-create-rig`         | native rig menu, constraints, custom rig cleanup    |
+
 ## Read first
 
-Before doing scene work, read the relevant docs:
+Before doing scene work, read the relevant docs (the skills above encode
+their must-follow steps; consult a doc for the full evidence and details):
 
 | Task                               | Read                                                                     |
 | ---------------------------------- | ------------------------------------------------------------------------ |
@@ -79,28 +98,28 @@ Full details are in [Sessions](docs/sessions.md).
 
 ## Tool choice map
 
-| Goal                           | Tool                                                                     |
-| ------------------------------ | ------------------------------------------------------------------------ |
-| Health / version               | `ping`                                                                   |
-| Session and shot details       | `session_info`                                                           |
-| Find animation sets and DAGs   | `list_animation_sets`, `list_dags`, `find_dag`                           |
-| Read current local transform   | `get_transform`                                                          |
-| Key a single pose              | `move`, `rotate`, `key_pos`, `key_rot`, `key_value`                      |
-| Key over time                  | `animate_pos`, `animate_rot`, `animate_value`, `animate_batch`           |
-| Read a logged pose             | `read_pos`, `read_rot`                                                   |
-| Check log health               | `audit_anim`                                                             |
-| Face flexes                    | `set_flex`, `get_flex`                                                   |
-| Bodygroups                     | `bodygroup_ops` (`list`, `set`)                                          |
-| Material overrides / skins     | `material_ops` (`list_*`, `set_*`, `clear_overrides`)                    |
+| Goal                           | Tool                                                                       |
+| ------------------------------ | -------------------------------------------------------------------------- |
+| Health / version               | `ping`                                                                     |
+| Session and shot details       | `session_info`                                                             |
+| Find animation sets and DAGs   | `list_animation_sets`, `list_dags`, `find_dag`                             |
+| Read current local transform   | `get_transform`                                                            |
+| Key a single pose              | `move`, `rotate`, `key_pos`, `key_rot`, `key_value`                        |
+| Key over time                  | `animate_pos`, `animate_rot`, `animate_value`, `animate_batch`             |
+| Read a logged pose             | `read_pos`, `read_rot`                                                     |
+| Check log health               | `audit_anim`                                                               |
+| Face flexes                    | `set_flex`, `get_flex`                                                     |
+| Bodygroups                     | `bodygroup_ops` (`list`, `set`)                                            |
+| Material overrides / skins     | `material_ops` (`list_*`, `set_*`, `clear_overrides`)                      |
 | Animatable material params     | `execute_python` + `tools/material_anim.py` (pattern in docs/materials.md) |
-| Native rig menu                | `apply_native_rig`, `anim_set_select_status`                             |
-| Create / clone / delete models | `create_model`, `spawn_model`, `remove_model`, `list_models`             |
-| Cameras and lights             | `spawn_camera`, `remove_camera`, `spawn_light`, `remove_light`, `list_*` |
-| Game commands                  | `run_console_command`                                                    |
-| Capture viewport               | `screenshot_window`                                                      |
-| Launch SFM                     | `launch_sfm`                                                             |
-| Open another running session   | `execute_python` + `sfmApp.OpenDocument(filename=...)`                   |
-| Last resort only               | `execute_python`                                                         |
+| Native rig menu                | `apply_native_rig`, `anim_set_select_status`                               |
+| Create / clone / delete models | `create_model`, `spawn_model`, `remove_model`, `list_models`               |
+| Cameras and lights             | `spawn_camera`, `remove_camera`, `spawn_light`, `remove_light`, `list_*`   |
+| Game commands                  | `run_console_command`                                                      |
+| Capture viewport               | `screenshot_window`                                                        |
+| Launch SFM                     | `launch_sfm`                                                               |
+| Open another running session   | `execute_python` + `sfmApp.OpenDocument(filename=...)`                     |
+| Last resort only               | `execute_python`                                                           |
 
 If a tool definition changes, reconnect the MCP server so the client rebuilds
 its tool list.

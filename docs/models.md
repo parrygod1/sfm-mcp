@@ -6,12 +6,12 @@ Generic MDL creation and native template cloning, backed by
 
 ## Tools
 
-| Tool | Purpose |
-|---|---|
+| Tool           | Purpose                                                                        |
+| -------------- | ------------------------------------------------------------------------------ |
 | `create_model` | Create any MDL from scratch — bones, bind pose, controls, clip, flexes, groups |
-| `spawn_model` | Clone an existing UI-created model template |
-| `remove_model` | Remove a model wrapper, anim set and clip |
-| `list_models` | List scene models, MDLs, parents and bone counts |
+| `spawn_model`  | Clone an existing UI-created model template                                    |
+| `remove_model` | Remove a model wrapper, anim set and clip                                      |
+| `list_models`  | List scene models, MDLs, parents and bone counts                               |
 
 ## Generic creation (preferred)
 
@@ -104,18 +104,9 @@ across eight rigged player models.
 
 It needs approval because it takes control of the mouse. It validates the
 script name and confirms the file through SFM's mounted filesystem before any
-GUI input. The call returns
-scheduling info immediately; verify with
+GUI input. The call returns scheduling info immediately; verify with
 `list_dags(anim_set="heavy1")` — a successful rig has 23 `rig_` controls and
 4 `ikConstraint` entries. `anim_set_select_status` reports pending state.
-
-Any non-trivial custom rig script must also provide a matching removal script
-or callable cleanup function. Test the removal on a throwaway model before
-applying either script to a real model; see
-[Constraints and IK findings](constraints-and-ik.md) for the checked recipe.
-
-For transform locks, the shipped constraint actions, and the experimental
-custom spine-IK rig, see [Constraints and IK findings](constraints-and-ik.md).
 
 ## Bodygroups
 

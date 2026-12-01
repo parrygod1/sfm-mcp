@@ -40,6 +40,7 @@ Public functions:
 """
 
 import os
+from contextlib import contextmanager
 
 # DmAttributeType_t values (vs.AT_*), duplicated here so callers can pass
 # plain names without importing vs first.
@@ -84,6 +85,7 @@ def resolve_attr_type(attr_type, vs):
     raise ValueError("unknown attribute type: %r" % (attr_type,))
 
 
+@contextmanager
 def _undo_scope(vs, desc):
     """Context manager around vs.CUndoScopeGuard (Py2 compatible)."""
     guard = vs.CUndoScopeGuard(str(desc))

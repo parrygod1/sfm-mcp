@@ -196,18 +196,15 @@ operator in one Ctrl+Z entry.
 
 ## Direct VMT edits
 
-Direct edits to `.vmt` files require user approval; back up the original
-first. They change the asset for every model that uses it, unlike a
-`material_ops` override. After every VMT change, run:
+After every VMT change, run:
 
 ```
 mat_reloadmaterial <relative material path>
 ```
 
-from the bridge console tool. Do **not** run `mat_reloadtextures` or
-`mat_reloadallmaterials`; `mat_reloadmaterial` alone
-has been used safely for the same VMT. Ask user permission to run `mat_reloadallmaterials`
-if changes don't take effect.
+OR
+
+`mat_reloadallmaterials` - This may take some time to reload though.
 
 ## Reference
 

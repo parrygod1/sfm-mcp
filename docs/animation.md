@@ -39,7 +39,7 @@ Use `sparse=false` only as an explicit dense per-frame fallback when sampling
 proves compression has flattened a particular curve; final key counts can
 still vary.
 
-## The proven write recipe (do not skip steps)
+## The proven write recipe
 
 1. **Snapshot before writing.** Base poses for every frame to be keyed are
    read before the first `SetKey` (compression rewrites logs mid-write).

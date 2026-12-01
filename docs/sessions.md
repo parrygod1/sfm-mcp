@@ -8,13 +8,13 @@ To open a different `.dmx` in the running instance, use `execute_python` with `s
 
 ```python
 import sfmApp
-path = r"<SFM game dir>\usermod\elements\sessions\test_scene.dmx"
+path = r"<SFM game dir>\usermod\elements\sessions\<session name>.dmx"
 sfmApp.OpenDocument(filename=path)
-result = "opened test_scene"
+result = "opened <session name>"
 ```
 
 Pass an **absolute** path. In the verified run, `session_info` immediately
-reported the new movie name (`test_scene`), but still verify with `session_info`
+reported the new movie name (`<session name>`), but still verify with `session_info`
 and `ping` rather than assuming the switch completed.
 
 Do **not** pass `forceSilent=True`, even though `OpenDocument.__doc__`
