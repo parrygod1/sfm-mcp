@@ -1,6 +1,6 @@
 ---
 name: sfm-create-cameras
-description: Steps for cameras (spawn_camera / remove_camera / list_cameras) — native 18-channel structure, empty-session bootstrap rule, eye-icon refresh
+description: Steps for cameras (spawn_camera / list_elements / remove_element) — native 18-channel structure, empty-session bootstrap rule, eye-icon refresh
 ---
 
 # SFM Create Cameras
@@ -11,8 +11,8 @@ discover-before-mutate, verify, save only when asked).
 
 ## Steps
 
-1. **Discover**: `list_cameras()` shows the scene's DmeCamera elements and
-   which camera is active.
+1. **Discover**: `list_elements(kind="camera")` shows the scene's DmeCamera
+   elements and which camera is active.
 2. **Spawn**: `spawn_camera(name=..., position=..., target=..., fov=30,
    make_active=true)`. `position` / `target` are comma-separated XYZ; the
    camera aims level (roll 0 — no tilted minimal-arc quaternion); FOV
@@ -31,9 +31,9 @@ discover-before-mutate, verify, save only when asked).
      and a scaled channel (`rescale.result → camera.property`, mode 1)
    - A `DmeChannelsClip` with **18 channels** on the existing native
      `animSetEditorChannels` track, time range −5…65 seconds
-4. **Verify**: `list_cameras()`, plus `get_transform` / `read_pos` /
+4. **Verify**: `list_elements(kind="camera")`, plus `get_transform` / `read_pos` /
    `read_rot` on the `transform` control and `ping`.
-5. **Remove**: `remove_camera(name=...)` deletes the camera, its anim set
+5. **Remove**: `remove_element(kind="camera", name=...)` deletes the camera, its anim set
    and channels clip; deletion refreshes through the native Cameras group
    eye icon.
 

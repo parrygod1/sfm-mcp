@@ -10,8 +10,8 @@ Generic MDL creation and native template cloning, backed by
 | -------------- | ------------------------------------------------------------------------------ |
 | `create_model` | Create any MDL from scratch — bones, bind pose, controls, clip, flexes, groups |
 | `spawn_model`  | Clone an existing UI-created model template                                    |
-| `remove_model` | Remove a model wrapper, anim set and clip                                      |
-| `list_models`  | List scene models, MDLs, parents and bone counts                               |
+| `remove_element(kind="model", ...)` | Remove a model wrapper, anim set and clip                          |
+| `list_elements(kind="model")` | List scene models, MDLs, parents and bone counts                         |
 
 ## Generic creation (preferred)
 

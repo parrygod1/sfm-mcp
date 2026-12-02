@@ -9,14 +9,14 @@ bridge; `refresh_script=True` bridge-side re-reads it after edits).
 | Tool | Purpose |
 |---|---|
 | `spawn_camera` | Create a camera from scratch with native controls/operators/clip |
-| `remove_camera` | Remove a spawned camera, its anim set and channels clip |
-| `list_cameras` | List scene cameras and which one is active |
+| `list_elements(kind="camera")` | List scene cameras and which one is active |
+| `remove_element(kind="camera", name=...)` | Remove a camera, its anim set and channels clip |
 
 ```
 spawn_camera(name="my_camera", position="40,-180,100",
              target="0,0,0", fov=30, make_active=true)
-list_cameras()
-remove_camera(name="my_camera")
+list_elements(kind="camera")
+remove_element(kind="camera", name="my_camera")
 ```
 
 `position` / `target` are comma-separated XYZ. The camera is aimed with

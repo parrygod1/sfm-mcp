@@ -38,9 +38,11 @@ for the in-SFM bridge, the `SFM_MCP_HOME` user environment variable.
 
 Once connected, ask your agent to:
 
-- check SFM state: `ping`, `session_info`
-- inspect a scene: `list_animation_sets`, `list_dags`, `find_dag`
-- pose or key controls: `move`, `rotate`, `key_pos`, `animate_pos`
+- check SFM state: `scene_snapshot()` (one call, includes session details) or `ping`
+- inspect a scene: `list_dags(filter="head", limit=20)`, `find_dag`, or
+  `batch_call([...])` to combine several reads
+- read full tool docs: `help("animate")` (`help()` lists topics)
+- pose or key controls: `move`, `rotate`, `animate(op="rot", anchors="0:0,20,0")`
 - spawn scene elements: `create_model`, `spawn_camera`, `spawn_light`
 - apply a native rig: `apply_native_rig`
 

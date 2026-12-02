@@ -27,7 +27,7 @@ Detailed dumps and the safety-class table live in `docs/crash-forensics.md`
    session. `launch_sfm` may fail with `WinError 740`; relaunch with an
    elevated `Start-Process -FilePath <SFM_EXE> -Verb RunAs -ArgumentList
 '-sfm_loadsession','<session .dmx>'`.
-7. After relaunch: wait, then `ping` + `session_info` and re-verify state
+7. After relaunch: wait, then `ping` + `scene_snapshot()` and re-verify state
    (`list_*` / read-backs). The saved pre-change session is the rollback
    point — anything not saved is gone.
 8. Only restart SFM after a targeted reload fails to take effect, and

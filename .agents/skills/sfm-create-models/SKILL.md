@@ -1,6 +1,6 @@
 ---
 name: sfm-create-models
-description: Steps for creating, cloning and removing models (create_model / spawn_model / remove_model / list_models) — one-shot bootstrap rule, eye-icon refresh, forbidden UI factory calls
+description: Steps for creating, cloning and removing models (create_model / spawn_model / list_elements / remove_element) — one-shot bootstrap rule, eye-icon refresh, forbidden UI factory calls
 ---
 
 # SFM Create Models
@@ -11,10 +11,10 @@ discover-before-mutate, verify, save only when asked).
 
 ## Steps
 
-1. **Check the bridge** (`ping`, `session_info`) and confirm the map
+1. **Check the bridge** with one `scene_snapshot()` and confirm the map
    prerequisite through SFM's mounted filesystem if the model needs a map.
-2. **Discover first**: `list_models` / `list_animation_sets` to resolve
-   exact names; never guess names in write calls.
+2. **Discover first**: `scene_snapshot` / `list_elements(kind="model")` to resolve exact
+   names; never guess names in write calls.
 3. **Create**: `create_model(name=..., model_path=...)` builds any MDL
    generically (bones, bind pose, root/bone controls, channels clip, MDL
    flex controls, player eye/view target). `group_mode="auto"` validates
@@ -32,10 +32,11 @@ discover-before-mutate, verify, save only when asked).
    shared channel infrastructure from the bridge — a previous attempt
    matched the visible attributes but missed hidden initialization and
    broke selection/evaluation for every anim set in that session.
-6. **Verify**: `list_models`, `list_dags(<anim_set>)`, and behavior checks
-   (`get_transform` on a control). Relative MDL paths resolve through
-   SFM's mounted filesystem, not hard-coded content folders.
-7. **Remove**: `remove_model(name=...)` deletes the cloned wrapper,
+6. **Verify**: `list_elements(kind="model")`, `list_dags(<anim_set>, filter="rig_",
+   limit=30)` for rig controls, and a `get_transform` behavior check.
+   Relative MDL paths resolve through SFM's mounted filesystem, not
+   hard-coded content folders.
+7. **Remove**: `remove_element(kind="model", name=...)` deletes the cloned wrapper,
    animation set and channels clip. `ping` afterwards to confirm SFM is
    alive.
 

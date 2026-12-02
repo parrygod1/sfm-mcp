@@ -506,13 +506,29 @@ def read_pos(name, frame, anim_set=None):
             "z": round(v.z, 3)}
 
 
-def audit_anim(name, anim_set=None):
-    """Health report for a control's logs: keys, bookmarks, alignment.
+def read_value(name, frame, anim_set=None):
+    """Read a logged float/stereo value control at a frame."""
+    _a, ctrl, _k = resolve(name, anim_set)
+    single, rlog, _llog = _value_channels(ctrl)
+    log = single if single is not None else rlog
+    if log is None:
+        return {"frame": int(frame), "value": None}
+    v = log.GetValue(t_at(frame))
+    if hasattr(v, "x"):
+        v = v.x
+    try:
+        v = round(float(v), 3)
+    except Exception:
+        pass
+    return {"frame": int(frame), "value": v}
 
-    Returns per-log: key count + frames, bookmark count + frames, stale
-    bookmarks (marker with no key), unbookmarked keys (key with no
-    marker), and the pose at the first/last key. Alignment problems are
-    exactly what made scripted keyframes invisible in the Graph Editor.
+
+def audit_anim(name, anim_set=None, max_frames=12, full=False):
+    """Health report for a control's logs: counts, alignment, samples.
+
+    Compact by default: counts, first/last keys and a capped frame sample
+    that ALWAYS includes the last key (last-key drift is the bug this
+    check exists for). full=True restores the old all-frames payload.
     """
     _a, ctrl, kind = resolve(name, anim_set)
     out = {"control": str(name), "anim_set": _a.GetName(),
@@ -531,23 +547,47 @@ def audit_anim(name, anim_set=None):
         entries.append(("value", single))
     elif rlog is not None and llog is not None:
         entries.append(("stereo", rlog))
+    cap = max(2, int(max_frames)) if not full else 0
+
+    def _sample(seq):
+        if len(seq) <= cap:
+            return list(seq)
+        return list(seq[:cap - 1]) + [seq[-1]]
+
     for label, log in entries:
         try:
             n_bm = log.GetNumBookmarks(0)
         except Exception:
             n_bm = None
-        info = {"log": label, "keys": log.GetKeyCount(),
-                "key_frames": _frames_of(log)}
-        if n_bm is not None:
-            info["bookmarks"] = n_bm
-            bm_frames = _bookmark_frames(log)
-            info["bookmark_frames"] = bm_frames
-            kf = set(info["key_frames"])
-            bf = set(bm_frames)
-            info["stale_bookmarks"] = sorted(bf - kf)
-            info["unbookmarked_keys"] = sorted(kf - bf)
-            info["aligned"] = (len(bf - kf) == 0 and len(kf - bf) == 0)
+        kf = _frames_of(log)
+        bm = _bookmark_frames(log)
+        if n_bm is None:
+            n_bm = len(bm)
+        kset, bset = set(kf), set(bm)
+        stale = sorted(bset - kset)
+        missing = sorted(kset - bset)
+        aligned = not stale and not missing
+        info = {"log": label, "keys": log.GetKeyCount(), "bookmarks": n_bm}
+        if full:
+            info.update({"key_frames": kf, "bookmark_frames": bm,
+                         "stale_bookmarks": stale,
+                         "unbookmarked_keys": missing, "aligned": aligned})
+        else:
+            info.update({
+                "key_count": len(kf), "bookmark_count": len(bm),
+                "first_key": kf[0] if kf else None,
+                "last_key": kf[-1] if kf else None,
+                "key_frames": _sample(kf),
+                "bookmark_frames": _sample(bm),
+                "stale_bookmarks_count": len(stale),
+                "stale_bookmarks": _sample(stale),
+                "unbookmarked_keys_count": len(missing),
+                "unbookmarked_keys": _sample(missing),
+                "aligned": aligned,
+                "truncated": len(kf) > cap or len(bm) > cap,
+            })
         out["logs"].append(info)
+    out["compact"] = not full
     return out
 
 

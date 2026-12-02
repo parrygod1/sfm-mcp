@@ -1,6 +1,6 @@
 ---
 name: sfm-create-lights
-description: Steps for lights (spawn_light / remove_light / list_lights) — selectable-light recipe, shadow budget, eye-icon refresh
+description: Steps for lights (spawn_light / list_elements / remove_element) — selectable-light recipe, shadow budget, eye-icon refresh
 ---
 
 # SFM Create Lights
@@ -12,19 +12,19 @@ own skill (`sfm-create-cameras`).
 
 ## Steps
 
-1. **Discover**: `list_lights()` shows the children of the scene's Lights
-   DAG.
+1. **Discover**: `list_elements(kind="light")` shows the scene's Lights
+   DAG children.
 2. **Spawn**: `spawn_light(name=..., color="210,230,255", intensity=260,
    position=..., target=..., casts_shadows=..., uberlight=..., texture=...)`.
    `color` / `position` / `target` are comma-separated strings; an empty
    `position` places the light at `target + (distance, 0, distance*0.5)`
    aimed at `target` (`distance` defaults to 100, `uberlight` to false,
    `texture` to `effects/gobo_radial`).
-3. **Verify**: `list_lights()`, then move the light and confirm the
+3. **Verify**: `list_elements(kind="light")`, then move the light and confirm the
    viewport reacts. `move` / `rotate` key the existing channel log so the
    change is durable and renders; value-only writes do not drive the
    render.
-4. **Remove**: `remove_light(name=...)` deletes the light and its anim
+4. **Remove**: `remove_element(kind="light", name=...)` deletes the light and its anim
    set; the deletion refreshes through the native Cameras group eye icon.
 
 ## Shadow budget

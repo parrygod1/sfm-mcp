@@ -20,7 +20,8 @@ Before any change, follow the **Standard workflow** in `AGENTS.md`.
    match but not fire.
 3. **Fixed pixel offsets break** when earlier rigs expand rows — check
    row layout before reusing offsets.
-4. **Verify after applying**: `list_dags(...)` and
+4. **Verify after applying**: `list_dags(anim_set=<name>, filter="rig_",
+   limit=30)` plus `count_only=true` for `ikConstraint` entries, and
    `anim_set_select_status` (apply_native_rig returns scheduling info
    immediately; the native `QAction` has the correct animation-set
    context even when `sfm.GetCurrentAnimationSet()` returns `None` from

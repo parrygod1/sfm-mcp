@@ -9,22 +9,23 @@ session rebuild after an SFM crash.
 
 | Tool                                | Purpose                                                             |
 | ----------------------------------- | ------------------------------------------------------------------- |
-| `animate_rot` / `animate_pos`       | Key a rotation/position animation over a frame range                |
-| `animate_value`                     | Key a float/stereo value control (flexes) over time                 |
-| `key_rot` / `key_pos` / `key_value` | Single-frame variants                                               |
+| `animate(op="rot"\|"pos"\|"value")` | Key rotation, position or flexes; one anchor = single-frame key     |
 | `read_rot` / `read_pos`             | Read the logged pose at a frame                                     |
-| `audit_anim`                        | Health report: keys, bookmark frames, alignment                     |
+| `audit_anim`                        | Health report: counts, alignment, first/last keys, capped samples   |
 | `animate_batch`                     | Write a whole multi-control plan in one call (2 transactions total) |
 
 `anchors` format (comma = values, semicolon = anchors):
 
 ```
-animate_rot(name="bip_upperArm_R", anim_set="heavy",
-            anchors="0:0,0,0; 30:0,0,-40; 60:0,0,0; 90:0,0,-40; 120:0,0,0",
-            sparse=true)
-animate_pos(name="bip_head", anchors="0:0,0,0; 30:0,0,30; 60:0,0,0")
-animate_value(name="JawD", anchors="0:0; 15:0.6; 45:0.6; 60:0")
+animate(op="rot", name="bip_upperArm_R", anim_set="heavy",
+        anchors="0:0,0,0; 30:0,0,-40; 60:0,0,0; 90:0,0,-40; 120:0,0,0",
+        sparse=true)
+animate(op="pos", name="bip_head", anchors="0:0,0,0; 30:0,0,30; 60:0,0,0")
+animate(op="value", name="JawD", anchors="0:0; 15:0.6; 45:0.6; 60:0")
 ```
+
+Single-frame keys use one anchor, e.g.
+`animate(op="rot", name="bip_head", anchors="12:0,20,0")`.
 
 `ease`: `cosine` (default, smooth), `linear`, `hold` (stay at the previous
 anchor until the next). `relative=true` (default) composes the eased delta

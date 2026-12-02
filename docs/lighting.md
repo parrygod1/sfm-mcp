@@ -11,8 +11,8 @@ so edits take effect without reloading the bridge.
 spawn_light(name="my_light", color="210,230,255", intensity=260,
             position="40,250,290", target="148,344,196",
             casts_shadows=True)
-list_lights()
-remove_light(name="my_light")
+list_elements(kind="light")
+remove_element(kind="light", name="my_light")
 ```
 
 `color`, `position` and `target` are comma-separated strings. An empty
@@ -57,4 +57,4 @@ stepping do not provide.
 - **Shadow budget.** The viewport warns "Too many shadowed lights (36 > 8)".
   Keep at most 8 shadow-casting lights in this scene; the multi-light
   performance study is paused because FPS readings are noisy past that.
-- `remove_light` deletes both the light and its anim set.
+- `remove_element(kind="light", ...)` deletes both the light and its anim set.

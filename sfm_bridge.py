@@ -289,7 +289,7 @@ def _iter_selection():
 # ---------------------------------------------------------------------------
 def t_ping():
     return {
-        "bridge": "sfm-mcp v0.1.1",
+        "bridge": "sfm-mcp v0.3.0",
         "sfm_version": sfmApp.Version(),
         "has_document": bool(sfmApp.HasDocument()),
         "vs_available": vs is not None,
@@ -406,9 +406,14 @@ def t_list_animation_sets():
     ]
 
 
-def t_list_dags(anim_set=None, limit=250):
-    """List controls/dags of an animation set via element-tree walk."""
-    limit = int(limit)
+def t_list_dags(anim_set=None, limit=50, filter="", kinds="",
+                count_only=False):
+    """List controls/dags of an animation set via element-tree walk.
+
+    filter is a case-insensitive name substring; kinds accepts comma-
+    separated type names or 'control'/'dag'. count_only skips the entries.
+    """
+    limit = max(0, int(limit))
     target = _resolve_anim_set(anim_set)
     entries = []
     try:
@@ -426,8 +431,25 @@ def t_list_dags(anim_set=None, limit=250):
     except Exception:
         pass
     total = len(entries)
+    needle = str(filter or "").lower()
+    if needle:
+        entries = [e for e in entries
+                   if needle in str(e.get("name") or "").lower()]
+    wanted = [x.strip().lower() for x in str(kinds or "").split(",")
+              if x.strip()]
+    if wanted:
+        def _wanted(e):
+            kind = "dag" if e.get("game_model_child") else "control"
+            etype = str(e.get("type") or "").lower()
+            return kind in wanted or etype in wanted
+        entries = [e for e in entries if _wanted(e)]
+    matched = len(entries)
+    if count_only:
+        return {"animation_set": target.GetName(), "total": total,
+                "matched": matched}
     return {"animation_set": target.GetName(), "total": total,
-            "returned": min(total, limit), "dags": entries[:limit]}
+            "matched": matched, "returned": min(matched, limit),
+            "dags": entries[:limit], "truncated": matched > limit}
 
 
 def t_find_dag(name, anim_set=None):
@@ -734,11 +756,12 @@ def t_refresh_frame():
     return {"ok": True}
 
 
-def t_execute_python(code):
+def t_execute_python(code, max_chars=8000):
     """Run arbitrary Python 2.7 inside SFM.
 
     Assign a value to `result` in your code to get it returned (as repr).
     print() output goes to the Script Editor console, not the response.
+    Result reprs longer than max_chars are spilled to logs/ with a path.
     """
     ns = {
         "sfm": sfm, "sfmApp": sfmApp, "sfmUtils": sfmUtils,
@@ -748,10 +771,25 @@ def t_execute_python(code):
     }
     exec code in ns
     has_result = "result" in ns
-    return {
-        "has_result": has_result,
-        "result_repr": repr(ns["result"]) if has_result else None,
-    }
+    text = repr(ns["result"]) if has_result else None
+    out = {"has_result": has_result, "result_repr": text}
+    cap = max(256, int(max_chars)) if text is not None else 0
+    if text is not None and len(text) > cap:
+        try:
+            log_dir = os.path.join(MCP_HOME, "logs")
+            if not os.path.isdir(log_dir):
+                os.makedirs(log_dir)
+            path = os.path.join(
+                log_dir, "execute_python_%d.txt" % int(time.time() * 1000))
+            with open(path, "w") as handle:
+                handle.write(text)
+            out["result_repr"] = text[:cap]
+            out["truncated"] = True
+            out["full_chars"] = len(text)
+            out["full_path"] = path
+        except Exception as e:
+            out["spill_error"] = "%s: %s" % (type(e).__name__, e)
+    return out
 
 
 def t_set_flex(name, value, anim_set=None, undoable=True):
@@ -1648,36 +1686,79 @@ def _anim_kwargs(anim_set, refresh_script):
     return kw
 
 
+def _sample_logged(kind, name, frames, anim_set=None, cap=12):
+    """Sample logged poses at anchor frames for animate(..., verify=True)."""
+    ns = _animate_ns()
+    unique = sorted(set(int(f) for f in (frames or [])))
+    samples = []
+    for f in unique[:max(0, cap)]:
+        kw = {}
+        if anim_set:
+            kw["anim_set"] = str(anim_set)
+        try:
+            if kind == "rot":
+                value = ns["read_rot"](str(name), f, **kw)
+            elif kind == "pos":
+                value = ns["read_pos"](str(name), f, **kw)
+            else:
+                value = ns["read_value"](str(name), f, **kw)
+        except Exception as e:
+            value = {"frame": f, "error": "%s: %s" % (type(e).__name__, e)}
+        samples.append(value)
+    return {"samples": samples, "requested": len(unique),
+            "sampled": len(samples), "truncated": len(unique) > len(samples)}
+
+
 def t_animate_rot(name, anchors, ease="cosine", relative=True,
-                  anim_set=None, sparse=True, refresh_script=False):
+                  anim_set=None, sparse=True, verify=False,
+                  refresh_script=False):
     """Key a rotation animation on a transform control."""
     ns = _animate_ns(refresh_script)
-    return ns["animate_rot"](str(name),
-                             _parse_anchors(anchors, 3), ease=str(ease),
-                             relative=bool(relative),
-                             sparse=bool(sparse), **_anim_kwargs(
-                                 anim_set, refresh_script))
+    result = ns["animate_rot"](str(name),
+                               _parse_anchors(anchors, 3), ease=str(ease),
+                               relative=bool(relative),
+                               sparse=bool(sparse), **_anim_kwargs(
+                                   anim_set, refresh_script))
+    if verify:
+        frames = [a[0] for a in _parse_anchors(anchors, 3)]
+        result = {"result": result,
+                  "verify": _sample_logged("rot", str(name), frames,
+                                           anim_set)}
+    return result
 
 
 def t_animate_pos(name, anchors, ease="cosine", relative=True,
-                  anim_set=None, sparse=True, refresh_script=False):
+                  anim_set=None, sparse=True, verify=False,
+                  refresh_script=False):
     """Key a position animation on a transform control."""
     ns = _animate_ns(refresh_script)
-    return ns["animate_pos"](str(name),
-                             _parse_anchors(anchors, 3), ease=str(ease),
-                             relative=bool(relative),
-                             sparse=bool(sparse), **_anim_kwargs(
-                                 anim_set, refresh_script))
+    result = ns["animate_pos"](str(name),
+                               _parse_anchors(anchors, 3), ease=str(ease),
+                               relative=bool(relative),
+                               sparse=bool(sparse), **_anim_kwargs(
+                                   anim_set, refresh_script))
+    if verify:
+        frames = [a[0] for a in _parse_anchors(anchors, 3)]
+        result = {"result": result,
+                  "verify": _sample_logged("pos", str(name), frames,
+                                           anim_set)}
+    return result
 
 
 def t_animate_value(name, anchors, ease="cosine", anim_set=None,
-                    sparse=True, refresh_script=False):
+                    sparse=True, verify=False, refresh_script=False):
     """Key a float/stereo value control (flexes)."""
     ns = _animate_ns(refresh_script)
-    return ns["animate_value"](str(name),
-                               _parse_anchors(anchors, 1), ease=str(ease),
-                               sparse=bool(sparse), **_anim_kwargs(
-                                   anim_set, refresh_script))
+    result = ns["animate_value"](str(name),
+                                 _parse_anchors(anchors, 1), ease=str(ease),
+                                 sparse=bool(sparse), **_anim_kwargs(
+                                     anim_set, refresh_script))
+    if verify:
+        frames = [a[0] for a in _parse_anchors(anchors, 1)]
+        result = {"result": result,
+                  "verify": _sample_logged("value", str(name), frames,
+                                           anim_set)}
+    return result
 
 
 def t_key_rot(name, frame, pitch=0.0, yaw=0.0, roll=0.0, relative=True,
@@ -1717,23 +1798,39 @@ def t_read_pos(name, frame, anim_set=None):
                                      **_anim_kwargs(anim_set, False))
 
 
-def t_audit_anim(name, anim_set=None):
-    """Health report: keys, bookmarks, alignment for a control's logs."""
-    return _animate_ns()["audit_anim"](str(name),
-                                       **_anim_kwargs(anim_set, False))
+def t_audit_anim(name, anim_set=None, max_frames=12, full=False):
+    """Compact log-health summary; full=True returns every frame."""
+    kw = _anim_kwargs(anim_set, False)
+    kw["max_frames"] = int(max_frames)
+    kw["full"] = bool(full)
+    return _animate_ns()["audit_anim"](str(name), **kw)
 
 
-def t_animate_batch(plan, undo_desc=None, refresh_script=False):
+def t_animate_batch(plan, undo_desc=None, refresh_script=False,
+                    verify=False):
     """Write a whole animation plan (list of op dicts) in one call."""
     ns = _animate_ns(refresh_script)
-    data = json.loads(str(plan))
+    data = _parse_ops(plan, "plan")
     if isinstance(data, dict) and "ops" in data:
         ops = data["ops"]
     else:
         ops = data
     if not isinstance(ops, list):
         raise ValueError("batch plan must be a list of ops")
-    return ns["animate_batch"](ops, undo_desc=undo_desc)
+    result = ns["animate_batch"](ops, undo_desc=undo_desc)
+    if verify:
+        checks = []
+        for op in ops[:8]:
+            kind = str(op.get("op", "rot"))
+            name = str(op.get("name", ""))
+            frames = [a[0] for a in (op.get("anchors") or [])]
+            checks.append({
+                "name": name, "op": kind,
+                "samples": _sample_logged(kind, name, frames,
+                                          op.get("anim_set"), cap=6),
+            })
+        result = {"result": result, "verify": checks}
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -1754,6 +1851,183 @@ def t_save_session(path=None):
     p = str(path)
     sfmApp.SaveDocument(p)
     return {"saved": True, "path": p}
+
+
+# ---------------------------------------------------------------------------
+# Consolidated tools (v0.3): the redundant thin wrappers are still available
+# bridge-side for internal use and batch_call, but the MCP surface exposes
+# these three families instead.
+# ---------------------------------------------------------------------------
+def _cap_list(value, cap):
+    if isinstance(value, list):
+        return value[:cap]
+    if isinstance(value, dict):
+        return dict((k, (v[:cap] if isinstance(v, list) else v))
+                    for k, v in value.items())
+    return value
+
+
+def t_list_elements(kind="all", limit=50):
+    """List scene models, lights and/or cameras in one compact response."""
+    kind = str(kind or "all").lower()
+    cap = max(0, int(limit))
+    out = {}
+    if kind in ("all", "model", "models"):
+        out["models"] = _cap_list(t_list_models(), cap)
+    if kind in ("all", "light", "lights"):
+        out["lights"] = _cap_list(t_list_lights(), cap)
+    if kind in ("all", "camera", "cameras"):
+        out["cameras"] = _cap_list(t_list_cameras(), cap)
+    if not out:
+        raise ValueError("kind must be all|model|light|camera (got %r)" % kind)
+    return out
+
+
+def t_remove_element(kind, name):
+    """Remove a model, light or camera and its animation set."""
+    kind = str(kind or "").lower()
+    if kind in ("model", "models"):
+        return t_remove_model(str(name))
+    if kind in ("light", "lights"):
+        return t_remove_light(str(name))
+    if kind in ("camera", "cameras"):
+        return t_remove_camera(str(name))
+    raise ValueError("kind must be model|light|camera (got %r)" % kind)
+
+
+def t_animate(op, name, anchors, ease="cosine", relative=True,
+              sparse=True, anim_set=None, verify=False):
+    """Key rotation/position/value; one-op shortcut for key_* tools."""
+    op = str(op or "").lower()
+    if op in ("rot", "rotation", "rotate"):
+        return t_animate_rot(str(name), anchors, ease=ease,
+                             relative=bool(relative), sparse=bool(sparse),
+                             anim_set=anim_set, verify=bool(verify))
+    if op in ("pos", "position"):
+        return t_animate_pos(str(name), anchors, ease=ease,
+                             relative=bool(relative), sparse=bool(sparse),
+                             anim_set=anim_set, verify=bool(verify))
+    if op in ("value", "flex"):
+        return t_animate_value(str(name), anchors, ease=ease,
+                               sparse=bool(sparse), anim_set=anim_set,
+                               verify=bool(verify))
+    raise ValueError("op must be rot|pos|value (got %r)" % op)
+
+
+# ---------------------------------------------------------------------------
+# Batched reads / one-call overview (token optimization, v0.2)
+# ---------------------------------------------------------------------------
+_BATCH_READ_TOOLS = frozenset((
+    "ping", "session_info", "list_animation_sets", "list_dags", "find_dag",
+    "get_selection", "get_transform", "get_flex", "list_lights",
+    "list_cameras", "list_models", "list_elements", "read_rot", "read_pos",
+    "audit_anim",
+    "anim_set_select_status", "material_ops", "bodygroup_ops",
+))
+
+
+def _batch_read_allowed(name, args):
+    if name not in _BATCH_READ_TOOLS:
+        return False
+    op = str((args or {}).get("op", "") or "").lower()
+    if name == "material_ops":
+        return op in ("", "list_skins", "list_materials", "get_skin",
+                      "list_overrides")
+    if name == "bodygroup_ops":
+        return op in ("", "list")
+    return True
+
+
+def _parse_ops(value, label):
+    """Accept a native list/dict or a JSON string of either."""
+    if isinstance(value, (list, tuple, dict)):
+        return value
+    try:
+        return json.loads(str(value))
+    except Exception as e:
+        raise ValueError("%s must be a JSON list: %s" % (label, e))
+
+
+def t_batch_call(ops, stop_on_error=False):
+    """Run several read-only bridge tools in one request."""
+    data = _parse_ops(ops, "ops")
+    if isinstance(data, dict) and "ops" in data:
+        data = data["ops"]
+    if not isinstance(data, list):
+        raise ValueError("ops must be a JSON list of {tool, args}")
+    out = []
+    for item in data:
+        name = str((item or {}).get("tool", ""))
+        args = (item or {}).get("args") or {}
+        if not _batch_read_allowed(name, args):
+            out.append({"tool": name, "ok": False,
+                        "error": "not a read-only batch tool: %s" % name})
+            if stop_on_error:
+                break
+            continue
+        resp = _execute({"tool": name, "args": args})
+        entry = {"tool": name, "ok": bool(resp.get("ok"))}
+        if resp.get("ok"):
+            entry["data"] = resp.get("data")
+        else:
+            entry["error"] = resp.get("error", "unknown error")
+            tb = resp.get("traceback")
+            if tb:
+                _blog("batch_call %s failed: %s" % (name, tb))
+        out.append(entry)
+        if stop_on_error and not entry["ok"]:
+            break
+    return out
+
+
+def t_scene_snapshot(filter="", limit=20):
+    """Health + session + sets + counts + filtered dags in one compact read."""
+    out = {}
+
+    def safe(key, fn):
+        try:
+            out[key] = fn()
+        except Exception as e:
+            out[key] = "error: %s" % e
+
+    safe("ping", t_ping)
+    safe("session", t_session_info)
+    try:
+        sets = [{"shot": shot, "name": name}
+                for shot, name, _el in _get_anim_sets()]
+    except Exception as e:
+        sets = "error: %s" % e
+    out["animation_sets"] = sets
+
+    def _counts():
+        counts = {"animation_sets": len(sets) if isinstance(sets, list)
+                  else None}
+        for key, fn in (("models", t_list_models), ("lights", t_list_lights),
+                        ("cameras", t_list_cameras)):
+            try:
+                value = fn()
+                count = None
+                if isinstance(value, list):
+                    count = len(value)
+                elif isinstance(value, dict):
+                    for field in ("total", "count"):
+                        if field in value:
+                            count = value[field]
+                            break
+                    if count is None:
+                        for item in value.values():
+                            if isinstance(item, list):
+                                count = len(item)
+                                break
+                counts[key] = count
+            except Exception as e:
+                counts[key] = "error: %s" % e
+        return counts
+
+    safe("counts", _counts)
+    safe("dags", lambda: t_list_dags(
+        None, limit=int(limit), filter=str(filter or "")))
+    return out
 
 
 TOOL_TABLE = {
@@ -1798,6 +2072,11 @@ TOOL_TABLE = {
     "audit_anim": t_audit_anim,
     "animate_batch": t_animate_batch,
     "save_session": t_save_session,
+    "batch_call": t_batch_call,
+    "scene_snapshot": t_scene_snapshot,
+    "list_elements": t_list_elements,
+    "remove_element": t_remove_element,
+    "animate": t_animate,
 }
 
 
@@ -2044,6 +2323,14 @@ _bb_set("_SFM_MCP_CONTROL", {
     "set_port": _set_port,
     "set_autoinit": _set_autoinit,
 })
+
+# v0.2: helper signatures changed (audit_anim, read_value). Hot-reloading
+# the bridge must re-read tools/*.py instead of reusing namespaces cached
+# by an older bridge instance.
+for _helper_ns in ("_SFM_MCP_MATERIAL_OPS_NS", "_SFM_MCP_LIGHT_SPAWN_NS",
+                   "_SFM_MCP_CAMERA_SPAWN_NS", "_SFM_MCP_MODEL_SPAWN_NS",
+                   "_SFM_MCP_ANIM_SET_SELECT_NS", "_SFM_MCP_ANIMATE_NS"):
+    _bb_set(_helper_ns, None)
 
 try:
     _blog("exec: bridge script executing (python %s)" % sys.version.split()[0])

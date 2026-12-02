@@ -52,8 +52,11 @@ do not copy game assets into the repo.
 
 1. **Check the bridge**
 
-   Call `ping`, then `session_info`. Confirm `has_document` and note the FPS,
-   head time, and shot.
+   Call `scene_snapshot()` once (it includes ping, session info, animation
+   sets, element counts and a short filtered dag list). Confirm
+   `ping.has_document` and note the FPS, head time and shot. Call `ping`
+   alone only when checking for a crash, or use `batch_call([...])` to
+   combine several reads into one round trip.
 
 2. **Check prerequisites before spawning**
 
@@ -69,22 +72,26 @@ do not copy game assets into the repo.
 
 4. **Discover before mutating**
 
-   Use `list_animation_sets`, `list_dags`, `find_dag`, `get_transform`, and
-   `get_selection` to resolve exact element names. Do not guess names in write
-   calls.
+   Use `scene_snapshot(filter="head")` or `list_dags(filter="head", limit=20)`
+   to resolve exact element names in one short response; use `find_dag` and
+   `get_transform` only for the one control you need. Do not guess names in
+   write calls. Use `batch_call([...])` when several independent reads are
+   needed; it accepts read-only tools only.
 
 5. **Mutate with the dedicated tool**
 
-   Prefer `move`, `rotate`, `set_flex`, `animate_*`, `spawn_*`, etc. over raw
+   Prefer `move`, `rotate`, `set_flex`, `animate`, `animate_batch`, `spawn_*`, etc. over raw
    DME writes. All dedicated mutations use `vs.CUndoScopeGuard`; one call is
    one Ctrl+Z entry.
 
 6. **Verify behavior, not just state**
 
-   Read the value back with `get_transform`, `read_pos`, `read_rot`,
-   `audit_anim`, or by walking the element tree. For constraints and locks,
-   move the driver and confirm the follower actually follows.
-   Run `ping` after changes are completed to ensure SFM didn't crash.
+   For animation writes pass `verify=true` to `animate` / `animate_batch`:
+   it samples the logged values at the anchor frames in the same call.
+   `audit_anim` is compact by default (counts, alignment, first/last keys);
+   use `full=true` only when debugging dense logs. For constraints and locks,
+   move the driver and confirm the follower actually follows. Run `ping`
+   after changes are completed, or fold it into the next `batch_call`.
 
 7. **Save final results only when asked**
 
@@ -93,19 +100,21 @@ do not copy game assets into the repo.
 
 ## Opening a different session
 
-Ask before discarding unsaved work. Verify the switch with `session_info` and `ping`.
+Ask before discarding unsaved work. Verify the switch with `scene_snapshot()` (its `session` field) and `ping`.
 Full details are in [Sessions](docs/sessions.md).
 
 ## Tool choice map
 
 | Goal                           | Tool                                                                       |
 | ------------------------------ | -------------------------------------------------------------------------- |
+| One-call overview              | `scene_snapshot`, `batch_call` (read-only ops in one round trip)           |
+| Tool documentation             | `help(topic)` (`help()` lists topics)                                      |
 | Health / version               | `ping`                                                                     |
-| Session and shot details       | `session_info`                                                             |
-| Find animation sets and DAGs   | `list_animation_sets`, `list_dags`, `find_dag`                             |
+| Session and shot details       | `scene_snapshot()` (`session` field)                                       |
+| Find animation sets and DAGs   | `scene_snapshot()`, `list_dags(filter=..., limit=...)`, `find_dag`          |
 | Read current local transform   | `get_transform`                                                            |
-| Key a single pose              | `move`, `rotate`, `key_pos`, `key_rot`, `key_value`                        |
-| Key over time                  | `animate_pos`, `animate_rot`, `animate_value`, `animate_batch`             |
+| Key a single pose              | `move`, `rotate`, or `animate(op=..., anchors="frame:...")`                 |
+| Key over time                  | `animate(op="rot"|"pos"|"value", anchors=...)`, `animate_batch` (add `verify=true` to sample in the same call) |
 | Read a logged pose             | `read_pos`, `read_rot`                                                     |
 | Check log health               | `audit_anim`                                                               |
 | Face flexes                    | `set_flex`, `get_flex`                                                     |
@@ -113,8 +122,9 @@ Full details are in [Sessions](docs/sessions.md).
 | Material overrides / skins     | `material_ops` (`list_*`, `set_*`, `clear_overrides`)                      |
 | Animatable material params     | `execute_python` + `tools/material_anim.py` (pattern in docs/materials.md) |
 | Native rig menu                | `apply_native_rig`, `anim_set_select_status`                               |
-| Create / clone / delete models | `create_model`, `spawn_model`, `remove_model`, `list_models`               |
-| Cameras and lights             | `spawn_camera`, `remove_camera`, `spawn_light`, `remove_light`, `list_*`   |
+| Create / clone models          | `create_model`, `spawn_model`                                              |
+| Cameras and lights             | `spawn_camera`, `spawn_light`                                              |
+| List or remove elements        | `list_elements(kind=...)`, `remove_element(kind, name)`                    |
 | Game commands                  | `run_console_command`                                                      |
 | Capture viewport               | `screenshot_window`                                                        |
 | Launch SFM                     | `launch_sfm`                                                               |

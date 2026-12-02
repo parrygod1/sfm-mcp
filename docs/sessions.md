@@ -13,9 +13,9 @@ sfmApp.OpenDocument(filename=path)
 result = "opened <session name>"
 ```
 
-Pass an **absolute** path. In the verified run, `session_info` immediately
-reported the new movie name (`<session name>`), but still verify with `session_info`
-and `ping` rather than assuming the switch completed.
+Pass an **absolute** path. In the verified run, `scene_snapshot()` immediately
+reported the new movie name (`<session name>`), but still verify with
+`scene_snapshot()` and `ping` rather than assuming the switch completed.
 
 Do **not** pass `forceSilent=True`, even though `OpenDocument.__doc__`
 advertises it. In this build that form failed from the bridge with

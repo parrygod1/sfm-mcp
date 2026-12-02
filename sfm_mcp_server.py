@@ -20,6 +20,7 @@ import os
 import socket
 import subprocess
 import sys
+import threading
 import time
 
 from PIL import Image, ImageGrab
@@ -81,115 +82,144 @@ def _current_bridge_port():
             pass
     return BRIDGE_PORT
 
-INSTRUCTIONS = """\
-Source Filmmaker (SFM) control bridge.
+INSTRUCTIONS = """Source Filmmaker control bridge (35 tools).
 
-Prerequisites: SFM must be running with a session open and the bridge
-active. It auto-starts at SFM launch if the startup assets are installed;
-otherwise run in SFM's Script Editor:
-    execfile(r"<MCP_HOME>\sfm_bridge.py")
+Prerequisites: SFM running with a session open and the bridge active
+(execfile(r"<MCP_HOME>\\sfm_bridge.py") if not auto-started).
 
-Workflow tips:
-- Call `ping` first to confirm the bridge is alive.
-- Call `list_animation_sets` to discover animation sets (they live per
-  shot, not on the movie). Most tools take an optional `anim_set` name
-  (default: first available).
-- Use `list_dags` to discover control/dag names in an animation set,
-  then address them by name.
-- `get_transform` returns LOCAL DME attribute values
-  (valuePosition/valueOrientation), not world-space.
-- `screenshot_window` grabs the visible SFM window via Windows GDI to a PNG.
-  The model-side agent cannot view images; the user must check the file.
-- `spawn_light` / `remove_light` / `list_lights` manage generic lights under
-  the scene's Lights DAG. `spawn_light` creates a selectable light with a
-  fresh animation set and refreshes it through the native eye-icon role.
-- `spawn_camera` / `remove_camera` / `list_cameras` manage native-structure
-  cameras (9 controls, 8 rescale operators, 18-channel clip). `spawn_camera`
-  never clones or hand-builds channelTrackGroup; an empty session is
-  bootstrapped once with SFM's native new-light action and retried safely.
-- `create_model` creates any MDL generically (bones, bind pose, transform
-  controls, clip, flex controls, player eye/view target). No per-model
-  template and no sfm.CreateModel/CreateAnimationSet calls. Empty sessions
-  use the same one-shot native bootstrap. Group-template coverage is
-  validated; low-coverage models fall back to one `all` group.
-- `spawn_model` / `remove_model` / `list_models` clone a UI-created model
-  template (wrapper DAG + model/bones + anim set + clip), then rewire the
-  copied controls to the CLIP channels. Optional model_path changes the MDL;
-  use only models with compatible bone hierarchies. Never calls
-  sfm.CreateModel / sfm.CreateAnimationSet (UI-context-only).
-- `run_console_command` executes game console commands (cvars etc.).
-- Coordinates are Source engine units; rotations are degrees.
-- `move`/`rotate` key an existing channel's log so the change is durable and
-  renders; value-only writes do not drive the render. Keep shadow-casting
-  lights under 8.
-- For animation over time prefer `animate_rot` / `animate_pos` /
-  `animate_value` with sparse Bezier anchor keys (the default). Use
-  sparse=false only as a dense per-frame fallback when compression ruins a
-  curve. Rig-driven controls (IK arms) re-bake their log on edit - have
-  Ctrl+Z ready.
-- `animate_batch` writes several controls in one call; `audit_anim` checks
-  key/bookmark alignment after writes; `save_session(path)` saves
-  programmatically. Run audit after every animation write - watch for the
-  log's LAST key drifting to a neighbor's value.
-- Quaternion wrap/compression can affect any rotating model, light, camera,
-  bone or transform control near ±180°. Prefer sparse rotation keys for
-  full/long turns and sample read_rot around wrap points.
-- Selection-based engine queries can crash SFM (see
-  docs/crash-forensics.md); prefer the element-tree tools.
-- `apply_native_rig` applies SFM's native Rig menu. It needs approval because
-  it takes control of the mouse; verify with `list_dags`.
-- Spawned models, cameras and lights refresh through the native Animation
-  Set Editor eye-icon role; no manual visibility toggle is needed. If the
-  editor row is still queued, ui_refresh.queued is true and a one-shot Qt
-  timer completes the same native refresh.
-- `Scripts > SFM MCP > Config` shows bridge status, edits the persistent
-  port, runs/restarts/stops the bridge, and toggles autoinit.
-- `execute_python` runs arbitrary Python 2.7 INSIDE SFM. It is powerful
-  and can crash or destabilize SFM - prefer the dedicated tools when
-  possible.
+Call `ping` first. Open with `scene_snapshot()` or `batch_call([...])`
+instead of long discovery chains. Use `help(topic)` for full documentation
+of any tool or material operation. Safety rules and workflows: AGENTS.md
+and the relevant skill. `get_transform` is LOCAL space; `apply_native_rig`
+takes control of the mouse and needs approval.
 """
+
+
+_LOG_DIR = os.path.join(_HERE, "logs")
+_BRIDGE_SOCK = None
+_SOCK_LOCK = threading.RLock()
+_RESULT_CACHE = {}
+_CACHE_TTL = 45.0
+# Structural reads only. Never cache pose/key data: the UI can change it
+# outside this server. Any non-read call clears the cache.
+_CACHEABLE = frozenset(("session_info", "list_animation_sets", "list_dags",
+                        "find_dag", "list_models", "list_lights",
+                        "list_cameras"))
+
+
+def _log_line(filename, text):
+    try:
+        if not os.path.isdir(_LOG_DIR):
+            os.makedirs(_LOG_DIR)
+        with open(os.path.join(_LOG_DIR, filename), "a", encoding="utf-8") as h:
+            h.write("%s %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), text))
+    except Exception:
+        pass
+
+
+def _log_usage(tool, chars, ok, ms):
+    _log_line("usage.log", "tool=%s chars=%d ok=%d ms=%d" %
+              (tool, chars, 1 if ok else 0, int(ms)))
+
+
+def _log_tool_error(tool, msg, traceback_text):
+    _log_line("tool_errors.log", "tool=%s error=%s\n%s" %
+              (tool, msg, traceback_text))
+
+
+def _bridge_socket():
+    """One long-lived connection; the bridge handler already loops on it."""
+    global _BRIDGE_SOCK
+    with _SOCK_LOCK:
+        if _BRIDGE_SOCK is None:
+            try:
+                _BRIDGE_SOCK = socket.create_connection(
+                    (BRIDGE_HOST, _current_bridge_port()),
+                    timeout=CONNECT_TIMEOUT)
+                _BRIDGE_SOCK.settimeout(REQUEST_TIMEOUT)
+            except Exception:
+                _BRIDGE_SOCK = None
+                raise RuntimeError(
+                    "SFM bridge not reachable on %s:%d. Start SFM, open a "
+                    "session, then run in SFM's Script Editor: "
+                    "execfile(r'<MCP_HOME>\\sfm_bridge.py')"
+                    % (BRIDGE_HOST, _current_bridge_port()))
+        return _BRIDGE_SOCK
+
+
+def _close_bridge_socket():
+    global _BRIDGE_SOCK
+    with _SOCK_LOCK:
+        sock, _BRIDGE_SOCK = _BRIDGE_SOCK, None
+    if sock is not None:
+        try:
+            sock.close()
+        except Exception:
+            pass
 
 
 def _call(tool, **args):
     """Send one request to the in-SFM bridge and return its JSON response."""
-    try:
-        s = socket.create_connection((BRIDGE_HOST, _current_bridge_port()),
-                                     timeout=CONNECT_TIMEOUT)
-    except Exception:
-        raise RuntimeError(
-            "SFM bridge not reachable on %s:%d. Start SFM, open a session, "
-            "then run in SFM's Script Editor: "
-            "execfile(r'<MCP_HOME>\\sfm_bridge.py')"
-            % (BRIDGE_HOST, _current_bridge_port())
-        )
-    try:
-        s.settimeout(REQUEST_TIMEOUT)
-        s.sendall((json.dumps({"tool": tool, "args": args}) + "\n")
-                  .encode("utf-8"))
-        with s.makefile("r") as f:
-            line = f.readline()
-    finally:
-        s.close()
+    if tool not in _CACHEABLE and tool != "ping":
+        _RESULT_CACHE.clear()
+    key = (tool, json.dumps(args, sort_keys=True, separators=(",", ":"),
+                            default=str))
+    cached = _RESULT_CACHE.get(key)
+    if cached is not None and time.time() - cached[0] < _CACHE_TTL:
+        return cached[1]
 
-    if not line:
-        raise RuntimeError("bridge closed the connection without a response")
+    payload = (json.dumps({"tool": tool, "args": args},
+                          separators=(",", ":")) + "\n").encode("utf-8")
+    line = None
+    for attempt in (0, 1):
+        # One socket carries one request/response at a time. The whole
+        # exchange is serialized (RLock so nested _bridge_socket() and
+        # _close_bridge_socket() calls are safe).
+        with _SOCK_LOCK:
+            sock = _bridge_socket()
+            try:
+                sock.sendall(payload)
+                with sock.makefile("r") as stream:
+                    line = stream.readline()
+                if not line:
+                    raise RuntimeError(
+                        "bridge closed the connection without a response")
+                break
+            except Exception as exc:
+                _close_bridge_socket()
+                if attempt:
+                    raise RuntimeError(
+                        "SFM bridge connection failed on %s:%d: %s"
+                        % (BRIDGE_HOST, _current_bridge_port(), exc))
     try:
         resp = json.loads(line)
     except Exception:
-        raise RuntimeError("bridge returned invalid JSON: %r" % line[:500])
+        raise RuntimeError("bridge returned invalid JSON: %r" % line[:200])
     if not resp.get("ok"):
         msg = resp.get("error", "unknown bridge error")
         tb = resp.get("traceback")
-        raise RuntimeError("%s%s" % (msg, ("\n" + tb) if tb else ""))
-    return resp.get("data")
+        if tb:
+            _log_tool_error(tool, msg, tb)
+        if os.environ.get("SFM_MCP_DEBUG", ""):
+            msg = "%s\n%s" % (msg, tb)
+        raise RuntimeError(msg)
+    data = resp.get("data")
+    if tool in _CACHEABLE:
+        _RESULT_CACHE[key] = (time.time(), data)
+    return data
 
 
 def _call_str(tool, **args):
-    """Helper: bridge call -> JSON text (or ERROR text on failure)."""
+    """Bridge call -> compact JSON text (or short ERROR text on failure)."""
+    started = time.perf_counter()
+    ok = True
     try:
-        return json.dumps(_call(tool, **args), indent=2)
+        text = json.dumps(_call(tool, **args), separators=(",", ":"))
     except Exception as e:
-        return "ERROR: %s" % e
+        text = "ERROR: %s" % e
+        ok = False
+    _log_usage(tool, len(text), ok, (time.perf_counter() - started) * 1000)
+    return text
 
 
 def _find_sfm_window():
@@ -230,10 +260,64 @@ def _find_sfm_window():
     return (best[1], best[2], bool(best[3]))
 
 
-mcp = MCPServer("sfm", instructions=INSTRUCTIONS, version="0.1.0")
+mcp = MCPServer("sfm", instructions=INSTRUCTIONS, version="0.3.0")
+
+# Full tool docs live here; the client sees only a one-line description.
+# help(topic) returns the original text on demand.
+TOOL_HELP = {}
+
+_SHORT = {
+    "help": "Full docs for one tool/op; help() lists all topics.",
+    "batch_call": "Run several read-only bridge ops in ONE call. ops=JSON list.",
+    "scene_snapshot": "One-call overview: health, session, sets, counts, filtered dags.",
+    "ping": "Check bridge health and whether a session is open. Call first.",
+    "list_dags": "List control/dag names; filter/kinds/limit/count_only supported.",
+    "find_dag": "Resolve one control/dag by name within an animation set.",
+    "select": "Select controls/dags by name (prefer transform controls).",
+    "get_selection": "List currently selected dag nodes.",
+    "get_transform": "Read a control's LOCAL position/orientation (not world space).",
+    "list_elements": "List models/lights/cameras. kind=all|model|light|camera.",
+    "move": "Offset a transform control's local position; undoable.",
+    "rotate": "Rotate a transform control in degrees; undoable.",
+    "run_console_command": "Run a game console command / cvar inside SFM.",
+    "set_head_time": "Move the playhead to an absolute frame or time in seconds.",
+    "refresh_frame": "Pump SFM events and render one frame.",
+    "set_flex": "Set a flex/value control; keyed when a channel exists.",
+    "get_flex": "Read a flex/value control, its path and key count.",
+    "material_ops": "Inspect/change skins, materials, texture overrides (op=...).",
+    "bodygroup_ops": "List or set model bodygroups (op=list|set).",
+    "launch_sfm": "Launch SFM with a session; requires user approval first.",
+    "spawn_light": "Spawn a selectable light under the Lights DAG.",
+    "spawn_camera": "Spawn a native-structure camera; bootstraps empty sessions.",
+    "spawn_model": "Clone a UI-created model template into a new model.",
+    "create_model": "Create any MDL generically; no template or UI factory calls.",
+    "remove_element": "Remove a model, light or camera by kind and name.",
+    "apply_native_rig": "Apply SFM's native rig menu. Takes the mouse; needs approval.",
+    "anim_set_select_status": "Status of a deferred native Animation Set Editor action.",
+    "animate": "Key rot/pos/value. op=rot|pos|value; anchors='frame:v...; ...'.",
+    "read_rot": "Read logged orientation at a frame as Euler degrees.",
+    "read_pos": "Read logged position at a frame.",
+    "audit_anim": "Compact log-health summary; full=True for every key frame.",
+    "animate_batch": "Write many animation ops in one call. plan=JSON list of ops.",
+    "save_session": "Save the document to a full .dmx path.",
+    "screenshot_window": "GDI screenshot of the SFM window (saved PNG path returned).",
+    "execute_python": "Run Python 2.7 inside SFM. Last resort; can crash SFM.",
+}
 
 
-@mcp.tool()
+def _tool(*dargs, **dkwargs):
+    """Register a tool with a short schema description, keeping full docs."""
+    def deco(fn):
+        name = fn.__name__
+        doc = (fn.__doc__ or "").strip()
+        if doc:
+            TOOL_HELP[name] = doc
+        fn.__doc__ = _SHORT.get(name, doc.split("\n")[0] if doc else name)
+        return mcp.tool(*dargs, **dkwargs)(fn)
+    return deco
+
+
+@_tool()
 def screenshot_window(path: str = "") -> str:
     """Windows-level (GDI) screenshot of the SFM window - captures the
     CURRENT frame on screen. If SFM is minimized it is restored for the
@@ -296,43 +380,34 @@ def screenshot_window(path: str = "") -> str:
                        "left_restored": True}, indent=2)
 
 
-@mcp.tool()
+@_tool()
 def ping() -> str:
     """Check that the SFM bridge is alive. Returns SFM version and whether a
     document/session is open. Call this first."""
     return _call_str("ping")
 
 
-@mcp.tool()
-def session_info() -> str:
-    """Get session state: fps, head time, current shot, shot list, current
-    animation set name, timeline mode."""
-    return _call_str("session_info")
-
-
-@mcp.tool()
-def list_animation_sets() -> str:
-    """List animation sets across all shots (name, type, shot). Animation
-    sets live per-shot in this SFM build - the movie-level array is empty."""
-    return _call_str("list_animation_sets")
-
-
-@mcp.tool()
-def list_dags(anim_set: str = "", limit: int = 250) -> str:
+@_tool()
+def list_dags(anim_set: str = "", limit: int = 50, filter: str = "",
+              kinds: str = "", count_only: bool = False) -> str:
     """List controls/dags in an animation set, with names and types.
-    anim_set: optional name (default: first available set). Includes flex
-    controls, transform controls, and game-model bone dags."""
-    return _call_str("list_dags", anim_set=anim_set or None, limit=limit)
+
+    anim_set: optional name (default: first available set). filter: case-
+    insensitive name substring. kinds: comma-separated type names or
+    'control'/'dag'. count_only: return totals without the entries.
+    """
+    return _call_str("list_dags", anim_set=anim_set or None, limit=limit,
+                     filter=filter, kinds=kinds, count_only=count_only)
 
 
-@mcp.tool()
+@_tool()
 def find_dag(name: str, anim_set: str = "") -> str:
     """Look up one control/dag by name within an animation set; returns
     name/type/kind or null."""
     return _call_str("find_dag", name=name, anim_set=anim_set or None)
 
 
-@mcp.tool()
+@_tool()
 def select(names: list[str], anim_set: str = "",
            clear_first: bool = True) -> str:
     """Select control/dag elements by name. clear_first replaces the
@@ -342,13 +417,13 @@ def select(names: list[str], anim_set: str = "",
                      clear_first=clear_first)
 
 
-@mcp.tool()
+@_tool()
 def get_selection() -> str:
     """Return the currently selected dag nodes."""
     return _call_str("get_selection")
 
 
-@mcp.tool()
+@_tool()
 def get_transform(name: str, anim_set: str = "") -> str:
     """Read LOCAL position/orientation of a named control/dag from DME
     attribute data (safe path; world-space reads are currently
@@ -356,51 +431,45 @@ def get_transform(name: str, anim_set: str = "") -> str:
     return _call_str("get_transform", name=name, anim_set=anim_set or None)
 
 
-@mcp.tool()
+@_tool()
 def move(name: str, x: float, y: float, z: float, anim_set: str = "",
-         relative: bool = True, space: str = "",
-         ref_object: str = "") -> str:
+         relative: bool = True) -> str:
     """Move a transform control via an undo-guarded DME write (Ctrl+Z
-    works in SFM). relative=True offsets the local valuePosition.
-    space/ref_object accepted but ignored (the sfm command layer
-    silently no-ops headlessly - see CRASH doc)."""
+    works in SFM). relative=True offsets the local valuePosition."""
     return _call_str("move", name=name, x=x, y=y, z=z,
-                     anim_set=anim_set or None, relative=relative,
-                     space=space or None, ref_object=ref_object or None)
+                     anim_set=anim_set or None, relative=relative)
 
 
-@mcp.tool()
+@_tool()
 def rotate(name: str, pitch: float, yaw: float, roll: float,
-           anim_set: str = "", relative: bool = True, space: str = "",
-           ref_object: str = "") -> str:
+           anim_set: str = "", relative: bool = True) -> str:
     """Rotate a transform control via an undo-guarded DME write
     (degrees; relative composes onto the current quaternion)."""
     return _call_str("rotate", name=name, pitch=pitch, yaw=yaw, roll=roll,
-                     anim_set=anim_set or None, relative=relative,
-                     space=space or None, ref_object=ref_object or None)
+                     anim_set=anim_set or None, relative=relative)
 
 
-@mcp.tool()
+@_tool()
 def run_console_command(command: str) -> str:
     """Execute a game console command inside SFM (e.g. cvar changes like
     'r_maxdlights 32')."""
     return _call_str("run_console_command", command=command)
 
 
-@mcp.tool()
+@_tool()
 def set_head_time(frames: float | None = None, seconds: float | None = None) -> str:
     """Move the playhead to an absolute time, in shot-relative frames or
     seconds."""
     return _call_str("set_head_time", frames=frames, seconds=seconds)
 
 
-@mcp.tool()
+@_tool()
 def refresh_frame() -> str:
     """Pump SFM's event loop and render one frame (forces a UI refresh)."""
     return _call_str("refresh_frame")
 
 
-@mcp.tool()
+@_tool()
 def set_flex(name: str, value: float, anim_set: str = "",
              undoable: bool = True) -> str:
     """Set a face flex (or any float value control) to a value (0..1 for
@@ -411,14 +480,14 @@ def set_flex(name: str, value: float, anim_set: str = "",
                      anim_set=anim_set or None, undoable=undoable)
 
 
-@mcp.tool()
+@_tool()
 def get_flex(name: str, anim_set: str = "") -> str:
     """Read a flex/value control: current value, whether it is channel-
     driven, and its key count."""
     return _call_str("get_flex", name=name, anim_set=anim_set or None)
 
 
-@mcp.tool()
+@_tool()
 def material_ops(op: str = "list_skins", anim_set: str = "",
                  model_path: str = "", skin: int | None = None,
                  texture: str = "", material: str = "",
@@ -452,7 +521,7 @@ def material_ops(op: str = "list_skins", anim_set: str = "",
                      undoable=undoable)
 
 
-@mcp.tool()
+@_tool()
 def bodygroup_ops(op: str = "list", anim_set: str = "", group: str = "",
                   value: str = "", undoable: bool = True) -> str:
     """Inspect or set a model's bodygroups.
@@ -470,7 +539,7 @@ def bodygroup_ops(op: str = "list", anim_set: str = "", group: str = "",
                      undoable=undoable)
 
 
-@mcp.tool()
+@_tool()
 def launch_sfm(session: str = "") -> str:
     """Launch SFM directly with -sfm_loadsession to auto-load a session
     (default: the configured DEFAULT_SESSION from config.py). Steam must
@@ -511,7 +580,7 @@ def launch_sfm(session: str = "") -> str:
     }, indent=2)
 
 
-@mcp.tool()
+@_tool()
 def spawn_light(name: str, color: str = "255,0,0,255", position: str = "",
                 target: str = "148,344,196", distance: float = 100.0,
                 intensity: float = 500.0, casts_shadows: bool = True,
@@ -530,19 +599,7 @@ def spawn_light(name: str, color: str = "255,0,0,255", position: str = "",
         casts_shadows=casts_shadows, uberlight=uberlight, texture=texture)
 
 
-@mcp.tool()
-def remove_light(name: str) -> str:
-    """Remove a spawned light and its animation set by name."""
-    return _call_str("remove_light", name=name)
-
-
-@mcp.tool()
-def list_lights() -> str:
-    """List the children of the scene's Lights DAG."""
-    return _call_str("list_lights")
-
-
-@mcp.tool()
+@_tool()
 def spawn_camera(name: str, position: str = "40,-180,100",
                  target: str = "0,0,0", fov: float = 30.0,
                  make_active: bool = True) -> str:
@@ -558,19 +615,20 @@ def spawn_camera(name: str, position: str = "40,-180,100",
                      target=target, fov=fov, make_active=make_active)
 
 
-@mcp.tool()
-def remove_camera(name: str) -> str:
-    """Remove a spawned camera, its animation set and channels clip."""
-    return _call_str("remove_camera", name=name)
+@_tool()
+def list_elements(kind: str = "all", limit: int = 50) -> str:
+    """List scene models, lights and/or cameras. kind=all|model|light|camera."""
+    return _call_str("list_elements", kind=kind, limit=limit)
 
 
-@mcp.tool()
-def list_cameras() -> str:
-    """List DmeCamera elements in the scene and the active camera."""
-    return _call_str("list_cameras")
+@_tool()
+def remove_element(kind: str, name: str) -> str:
+    """Remove a model, light or camera (and its animation set) by name.
+    kind=model|light|camera."""
+    return _call_str("remove_element", kind=kind, name=name)
 
 
-@mcp.tool()
+@_tool()
 def spawn_model(template: str, name: str, offset: str = "0,0,0",
                 model_path: str = "", fullpath: str = "") -> str:
     """Clone a UI-created model template into a new native model.
@@ -587,7 +645,7 @@ def spawn_model(template: str, name: str, offset: str = "0,0,0",
                      fullpath=fullpath)
 
 
-@mcp.tool()
+@_tool()
 def create_model(name: str, model_path: str, fullpath: str = "",
                  position: str = "0,0,0", yaw: str = "",
                  group_mode: str = "auto", min_coverage: float = 0.5) -> str:
@@ -606,16 +664,34 @@ def create_model(name: str, model_path: str, fullpath: str = "",
                      group_mode=group_mode, min_coverage=min_coverage)
 
 
-@mcp.tool()
-def remove_model(name: str) -> str:
-    """Remove a cloned model wrapper, animation set and channels clip."""
-    return _call_str("remove_model", name=name)
+@_tool()
+def help(topic: str = "") -> str:
+    """Full documentation for one tool/op; call with no argument to list."""
+    if not topic:
+        return json.dumps({"topics": sorted(TOOL_HELP)},
+                          separators=(",", ":"))
+    text = TOOL_HELP.get(topic)
+    if text is None:
+        return "ERROR: unknown topic %r; call help() for the topic list" % topic
+    return text
 
 
-@mcp.tool()
-def list_models() -> str:
-    """List DmeGameModel elements in the scene."""
-    return _call_str("list_models")
+@_tool()
+def batch_call(ops: str, stop_on_error: bool = False) -> str:
+    """Run several read-only bridge ops in one call.
+
+    ops: JSON list of {"tool": name, "args": {...}}. Results keep the
+    same order and contain tool/ok/data or tool/ok/error. Mutating tools
+    are rejected; use dedicated write tools for those.
+    """
+    return _call_str("batch_call", ops=ops, stop_on_error=stop_on_error)
+
+
+@_tool()
+def scene_snapshot(filter: str = "", limit: int = 20) -> str:
+    """One-call overview: health, session, animation sets, element counts,
+    and up to `limit` dag names matching `filter` (substring)."""
+    return _call_str("scene_snapshot", filter=filter, limit=limit)
 
 
 # Requires approval: this tool takes control of the mouse. Details in docs.
@@ -639,112 +715,56 @@ def apply_native_rig(anim_set: str, rig_script: str = "rig_biped_simple",
                      rig_script=rig_script, wait_ms=wait_ms)
 
 
-@mcp.tool()
+@_tool()
 def anim_set_select_status() -> str:
     """Read-only status of a deferred native Animation Set Editor action."""
     return _call_str("anim_set_select_status")
 
 
-@mcp.tool()
-def animate_rot(name: str, anchors: str, ease: str = "cosine",
-                relative: bool = True, sparse: bool = True,
-                anim_set: str = "") -> str:
-    """Key a rotation animation on a transform control.
+@_tool()
+def animate(op: str, name: str, anchors: str, ease: str = "cosine",
+            relative: bool = True, sparse: bool = True,
+            anim_set: str = "", verify: bool = False) -> str:
+    """Key a rotation, position or float/stereo value control.
 
-    anchors: "frame:pitch,yaw,roll; ..." in degrees, e.g.
-    "0:0,0,0; 12:0,20,0; 24:0,-20,0; 60:0,0,0". Default writes only
-    anchor keys for SFM's Bezier Graph Editor. sparse=False is an explicit
-    dense per-frame fallback when a curve is demonstrably flattened.
-    ease: cosine|linear|hold. relative composes onto the existing pose.
+    op=rot|pos|value. anchors: 'frame:values; ...' where values are
+    pitch,yaw,roll (degrees) for rot, dx,dy,dz for pos, and one value for
+    value/flexes. One anchor is a single-frame key (replaces key_rot /
+    key_pos / key_value). sparse=true writes only Bezier anchors;
+    sparse=false is a dense per-frame fallback. ease=cosine|linear|hold;
+    relative=true composes onto the existing pose. verify=true samples the
+    logged values at the anchor frames in the same call.
     """
-    return _call_str("animate_rot", name=name, anchors=anchors, ease=ease,
+    return _call_str("animate", op=op, name=name, anchors=anchors, ease=ease,
                      relative=relative, sparse=sparse,
-                     anim_set=anim_set or None)
+                     anim_set=anim_set or None, verify=verify)
 
 
-@mcp.tool()
-def animate_pos(name: str, anchors: str, ease: str = "cosine",
-                relative: bool = True, sparse: bool = True,
-                anim_set: str = "") -> str:
-    """Key a position animation on a transform control.
-
-    anchors: "frame:dx,dy,dz; ..." e.g. "0:0,0,0; 30:0,0,30; 60:0,0,0".
-    Default writes only anchor keys for SFM's Bezier Graph Editor.
-    sparse=False is an explicit dense per-frame fallback.
-    ease: cosine|linear|hold.
-    """
-    return _call_str("animate_pos", name=name, anchors=anchors, ease=ease,
-                     relative=relative, sparse=sparse,
-                     anim_set=anim_set or None)
-
-
-@mcp.tool()
-def animate_value(name: str, anchors: str, ease: str = "cosine",
-                  sparse: bool = True, anim_set: str = "") -> str:
-    """Key a float/stereo value control (flexes) over time.
-
-    anchors: "frame:value; ..." e.g. "0:0; 12:1; 24:0". Stereo controls
-    key both right and left channels. Default writes only Bezier anchors;
-    sparse=False is an explicit dense per-frame fallback.
-    """
-    return _call_str("animate_value", name=name, anchors=anchors,
-                     ease=ease, sparse=sparse, anim_set=anim_set or None)
-
-
-@mcp.tool()
-def key_rot(name: str, frame: int, pitch: float = 0.0, yaw: float = 0.0,
-            roll: float = 0.0, relative: bool = True,
-            anim_set: str = "") -> str:
-    """Single-frame rotation key on a transform control (degrees)."""
-    return _call_str("key_rot", name=name, frame=frame, pitch=pitch,
-                     yaw=yaw, roll=roll, relative=relative,
-                     anim_set=anim_set or None)
-
-
-@mcp.tool()
-def key_pos(name: str, frame: int, dx: float = 0.0, dy: float = 0.0,
-            dz: float = 0.0, relative: bool = True,
-            anim_set: str = "") -> str:
-    """Single-frame position key on a transform control."""
-    return _call_str("key_pos", name=name, frame=frame, dx=dx, dy=dy,
-                     dz=dz, relative=relative, anim_set=anim_set or None)
-
-
-@mcp.tool()
-def key_value(name: str, frame: int, value: float,
-              anim_set: str = "") -> str:
-    """Single-frame value/flex key (stereo aware)."""
-    return _call_str("key_value", name=name, frame=frame, value=value,
-                     anim_set=anim_set or None)
-
-
-@mcp.tool()
+@_tool()
 def read_rot(name: str, frame: int, anim_set: str = "") -> str:
     """Read the logged orientation at a frame as Euler degrees."""
     return _call_str("read_rot", name=name, frame=frame,
                      anim_set=anim_set or None)
 
 
-@mcp.tool()
+@_tool()
 def read_pos(name: str, frame: int, anim_set: str = "") -> str:
     """Read the logged position at a frame."""
     return _call_str("read_pos", name=name, frame=frame,
                      anim_set=anim_set or None)
 
 
-@mcp.tool()
-def audit_anim(name: str, anim_set: str = "") -> str:
-    """Health report for a control's logs: keys, bookmarks, alignment.
-
-    Returns per-log key/bookmark frames plus stale_bookmarks and
-    unbookmarked_keys - alignment problems are what make scripted
-    keyframes invisible in the Graph Editor.
-    """
-    return _call_str("audit_anim", name=name, anim_set=anim_set or None)
+@_tool()
+def audit_anim(name: str, anim_set: str = "", max_frames: int = 12,
+               full: bool = False) -> str:
+    """Compact health report: counts, alignment, first/last keys and a
+    capped frame sample. full=True returns every key/bookmark frame."""
+    return _call_str("audit_anim", name=name, anim_set=anim_set or None,
+                     max_frames=max_frames, full=full)
 
 
-@mcp.tool()
-def animate_batch(plan: str) -> str:
+@_tool()
+def animate_batch(plan: str, verify: bool = False) -> str:
     """Write a whole animation plan in ONE call (one keys transaction +
     one bookmarks transaction total).
 
@@ -755,23 +775,21 @@ def animate_batch(plan: str) -> str:
         "sparse": false}, ...]
     anchors per op: rot/pos = [frame, a, b, c], value = [frame, v].
     """
-    return _call_str("animate_batch", plan=plan)
+    return _call_str("animate_batch", plan=plan, verify=verify)
 
 
-@mcp.tool()
+@_tool()
 def save_session(path: str) -> str:
     """Save the current document to `path` (full session .dmx path),
     silently. Verify the file mtime afterwards to confirm."""
     return _call_str("save_session", path=path)
 
 
-@mcp.tool()
-def execute_python(code: str) -> str:
-    """Run arbitrary Python 2.7 code inside SFM (full access to sfm, sfmApp,
-    vs, PySide). Assign to `result` to return its repr. print() goes to SFM's
-    Script Editor console. Powerful - can destabilize SFM; prefer dedicated
-    tools where possible."""
-    return _call_str("execute_python", code=code)
+@_tool()
+def execute_python(code: str, max_chars: int = 8000) -> str:
+    """Run Python 2.7 inside SFM. Assign `result` to return its repr.
+    Large results are truncated at max_chars and spilled to a log file."""
+    return _call_str("execute_python", code=code, max_chars=max_chars)
 
 
 if __name__ == "__main__":

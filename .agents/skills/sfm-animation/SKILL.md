@@ -6,13 +6,17 @@ description: Proven steps for keying transforms and flexes (sparse anchors, sepa
 # SFM Animation Keying
 
 Details and live-proven evidence: `docs/animation.md` (repo root).
-Tools: `animate_pos` / `animate_rot` / `animate_value` / `key_*` /
-`animate_batch` / `read_pos` / `read_rot` / `audit_anim`.
+Tools: `animate(op="rot"|"pos"|"value", anchors=...)` for both single-frame
+and multi-frame keys, `animate_batch` for several controls in one call,
+plus `read_pos` / `read_rot` / `audit_anim`. A single-frame key is just one
+anchor, e.g. `animate(op="rot", name="bip_head", anchors="12:0,20,0")`.
 
 ## Recipe (in order)
 
-1. **Follow the Standard workflow in `AGENTS.md`** (bridge health,
-   pre-change save, resolve control names via `list_dags` / `find_dag`).
+1. **Follow the Standard workflow in `AGENTS.md`** (bridge health via
+   `scene_snapshot()`, pre-change save, resolve control names via
+   `list_dags(filter=..., limit=20)` / `find_dag`; combine reads with
+   `batch_call([...])`).
 2. **Snapshot before writing** — the tools read base poses for every
    frame before the first write (log compression rewrites logs mid-write).
 3. **Key sparse by default**: `sparse=true` writes only anchor keys for
@@ -24,13 +28,17 @@ Tools: `animate_pos` / `animate_rot` / `animate_value` / `key_*` /
    one transaction produced keys that never showed in the Graph Editor —
    trust the two-transaction order. `ease`: `cosine` (default), `linear`,
    `hold`; `relative=true` composes onto the existing pose.
-5. **Verify by sampling, not key counts**: `read_pos` / `read_rot` at
-   anchor frames. Log compression is nondeterministic across sessions —
-   shape is what matters, ignore `keys_after`.
-6. **`audit_anim` after EVERY write.** It catches stale bookmarks,
-   unbookmarked keys and the last-key-drift bug; alignment problems are
-   what made scripted keyframes invisible.
-7. **`ping` after changes** and save only when asked.
+5. **Verify by sampling, not key counts.** Pass `verify=true` to
+   `animate` / `animate_batch` to sample `read_pos` / `read_rot` at
+   anchor frames inside the same call. Log compression is nondeterministic
+   across sessions — shape is what matters, ignore `keys_after`.
+6. **`audit_anim` after a write** when alignment matters. Its compact
+   default reports counts, alignment, first/last keys and a capped frame
+   sample (always including the last key); use `full=true` only for dense
+   debugging. It catches stale bookmarks, unbookmarked keys and last-key
+   drift — the problems that made scripted keyframes invisible.
+7. **`ping` after changes** (or fold it into the next `batch_call`) and
+   save only when asked.
 
 ## Caveats to respect
 
