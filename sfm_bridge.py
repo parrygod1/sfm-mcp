@@ -145,7 +145,6 @@ def _find_home():
 
 
 MCP_HOME = _find_home()
-SHOT_DIR = os.path.join(MCP_HOME, "shots")
 LOG_PATH = os.path.join(MCP_HOME, "logs", "bridge.log")
 
 
@@ -173,7 +172,6 @@ _PREV_TIMER = getattr(__builtin__, "_SFM_MCP_TIMER", None)
 _PREV_SERVER = getattr(__builtin__, "_SFM_MCP_SERVER", None)
 _TIMER = None
 _SERVER = None
-_SHOT_COUNTER = getattr(__builtin__, "_SFM_MCP_SHOT_COUNTER", 0)
 
 
 def _bb_set(name, value):
@@ -2285,7 +2283,6 @@ def _start():
     _bb_set("_SFM_MCP_ACTIVE", True)
     _bb_set("_SFM_MCP_TIMER", _TIMER)
     _bb_set("_SFM_MCP_SERVER", _SERVER)
-    _bb_set("_SFM_MCP_SHOT_COUNTER", _SHOT_COUNTER)
     _blog("start: OK - listening on %s:%d" % (HOST, PORT))
     print(" --- SFM MCP bridge listening on %s:%d --- " % (HOST, PORT))
     print(" Tools: %s" % ", ".join(sorted(TOOL_TABLE.keys())))

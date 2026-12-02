@@ -113,7 +113,7 @@ def validate_runtime(path):
 def _ignore_runtime(path, names):
     ignored = []
     for name in names:
-        if name in ("__pycache__", ".git", "logs", "shots", "tmp", ".tmp"):
+        if name in ("__pycache__", ".git", "logs", "tmp", ".tmp"):
             ignored.append(name)
         elif name.endswith((".pyc", ".pyo", ".mdmp", ".dmp")):
             ignored.append(name)
@@ -123,7 +123,7 @@ def _ignore_runtime(path, names):
 
 
 def _copy_runtime_payload(source, target):
-    """Copy only the runtime payload, never tests/docs/logs/screenshots."""
+    """Copy only the runtime payload, never tests/docs/logs."""
     _ensure_dir(target)
     for name in REQUIRED_RUNTIME_FILES + RUNTIME_OPTIONAL_FILES:
         candidate = os.path.join(source, name)

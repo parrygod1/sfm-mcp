@@ -1,7 +1,7 @@
 """Host-side tests for the token-optimization changes in sfm_mcp_server.py.
 
-No SFM and no real bridge are needed: the MCP SDK and PIL are stubbed, and
-the TCP socket is a fake. Run from the repo root:
+No SFM and no real bridge are needed: the MCP SDK is stubbed and the TCP
+socket is fake. Run from the repo root:
 
     python -m unittest tests.test_token_opt -v
 """
@@ -48,13 +48,9 @@ def _stub_modules():
     mcp.server = server_pkg
     server_pkg.mcpserver = mcpserver
 
-    pil = types.ModuleType("PIL")
-    pil.Image = mock.MagicMock()
-    pil.ImageGrab = mock.MagicMock()
-
     for name, module in (("mcp", mcp), ("mcp.server", server_pkg),
                          ("mcp.server.mcpserver", mcpserver),
-                         ("mcp.types", types_mod), ("PIL", pil)):
+                         ("mcp.types", types_mod)):
         sys.modules[name] = module
 
 
@@ -121,7 +117,7 @@ class TokenOptimizationTests(unittest.TestCase):
 
     def test_trimmed_tool_surface(self):
         names = set(srv.mcp.tools)
-        self.assertEqual(len(names), 35)
+        self.assertEqual(len(names), 34)
         self.assertIn("list_elements", names)
         self.assertIn("remove_element", names)
         self.assertIn("animate", names)
@@ -129,7 +125,7 @@ class TokenOptimizationTests(unittest.TestCase):
                    "list_animation_sets", "list_models", "list_lights",
                    "list_cameras", "remove_model", "remove_light",
                    "remove_camera", "animate_rot", "animate_pos",
-                   "animate_value"}
+                   "animate_value", "screenshot_window"}
         self.assertFalse(names & removed)
         self.assertIn("kind", inspect.signature(srv.list_elements).parameters)
         self.assertIn("scene models", srv.help("list_elements"))

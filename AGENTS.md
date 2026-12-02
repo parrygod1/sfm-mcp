@@ -126,7 +126,6 @@ Full details are in [Sessions](docs/sessions.md).
 | Cameras and lights             | `spawn_camera`, `spawn_light`                                              |
 | List or remove elements        | `list_elements(kind=...)`, `remove_element(kind, name)`                    |
 | Game commands                  | `run_console_command`                                                      |
-| Capture viewport               | `screenshot_window`                                                        |
 | Launch SFM                     | `launch_sfm`                                                               |
 | Open another running session   | `execute_python` + `sfmApp.OpenDocument(filename=...)`                     |
 | Last resort only               | `execute_python`                                                           |

@@ -49,17 +49,17 @@ of the same class of bug.
 - **Trigger (single call, isolated):** `tc.valuePosition = vs.Vector(0, 0, 10)`
   — a direct DME attribute write from the bridge's pump context, with
   **no undo scope object in existence**.
-- **User-visible:** error dialog — *"error in the undo system"* — then
+- **User-visible:** error dialog — _"error in the undo system"_ — then
   minidump + process death.
 - **Dump:** `game\sfm_assert_20261129093657_1.mdmp` (assert-style; thread
   triage shows tier0/vstdlib references; the dialog text is the
   authoritative context).
 - **Root cause (documented by Valve itself):** every DME mutation from
   Python must occur while an undo scope object exists. From
-  `vsUtils.noUndo()`'s docstring: *"the undo functionality in datamodel
+  `vsUtils.noUndo()`'s docstring: _"the undo functionality in datamodel
   is determined by the existence of undo scope objects... you need to
   assign the return object to a variable. undo is only disabled while
-  this object exists."* Valve's own mutation script
+  this object exists."_ Valve's own mutation script
   (`global\Scripts\cleanEmptyControls.py`) wraps its edits in
   `vs.CDisableUndoScopeGuard()`.
 - **Fix path (v0.2):** wrap all bridge mutations in a scope guard —
@@ -77,8 +77,8 @@ of the same class of bug.
   a proper `CUndoScopeGuard`: created `DmeChannel` + `DmeVector3Log`,
   wired `SetOutput(boneDag.transform, "position")`, registered in the
   anim set's channels clip, then `SetKey`.
-- **User-visible:** same dialog as crash #3 — *"error in the undo
-  system"* — but the guard **was** held this time, so the violated
+- **User-visible:** same dialog as crash #3 — _"error in the undo
+  system"_ — but the guard **was** held this time, so the violated
   invariant is different: not a missing undo scope, almost certainly a
   **dual-driver conflict** (the rig's own operators already drive bone
   transforms; attaching a channel as a second writer breaks DME's
@@ -157,7 +157,7 @@ of the same class of bug.
 ## Crash #8 — 2026-12-01 06:25:45 / 06:30:17, typed override attributes + live material writes → shaderapidx9 AV
 
 - **Trigger sequence:** after a session restart, typed DME attributes
-  (bool/float/color) were created on *newly created, unnamed* `DmeMaterial`
+  (bool/float/color) were created on _newly created, unnamed_ `DmeMaterial`
   override elements, then `IMaterial.ColorModulate(5,5,5)` + `Refresh()`
   were called on the live shirt materials. SFM died on the next evaluated
   frame (two dumps in this window, identical fault).
@@ -173,15 +173,15 @@ of the same class of bug.
 ## Crash #9 — 2026-12-01 06:43:00, wrong-typed attribute → DEP jump
 
 - **Trigger:** an `AT_VECTOR3` `$color2` attribute was added to a freshly
-  created, *unnamed* `DmeMaterial` element (no `name` attribute), then a
+  created, _unnamed_ `DmeMaterial` element (no `name` attribute), then a
   frame was rendered.
 - **Dump:** `sfm_crash_202612 1064259_1.mdmp`.
 - **Triage:** `0xc0000005`/DEP, `eip=0x00000067` (unmapped) — a call
   through a garbage function pointer.
 - **Interpretation:** the wrong DME type for a material var corrupts the
   material's var table. Both the type and the element's `name` attribute
-  matter: typed attributes are only proven safe on the *existing named*
-  override elements SFM's *Add Override Materials* UI creates.
+  matter: typed attributes are only proven safe on the _existing named_
+  override elements SFM's _Add Override Materials_ UI creates.
 - **Lesson:** never create new override elements with typed attributes from
   the bridge; add typed attributes to existing named elements only.
 
@@ -206,7 +206,7 @@ of the same class of bug.
   writing material vars per frame is unsupported. Note that SFM channels
   are one-in/one-out; fan-out belongs in a `DmeConnectionOperator`.
 - **Lesson:** one control → one channel → one output, or a connection
-  operator. The channel-mode-3 rebuild alone was *not* proven safe either
+  operator. The channel-mode-3 rebuild alone was _not_ proven safe either
   (see crash #12 window).
 
 ## Crash #12 — 2026-12-01 07:17:36, unguarded control write → undo-system assert
@@ -259,23 +259,23 @@ re-evaluation, session save. Wrapped in `tools/material_anim.py`.
 
 ## Working theory — call-context safety classes (revised after crash #15)
 
-| Class | Calls | Evidence |
-|---|---|---|
-| **SAFE from pump** | element-tree reads, attribute reads, `ExecuteGameCommand`, `ProcessEvents`, head time, session queries | many repeated successes |
-| **SAFE + VISIBLE** | guarded `log.SetKey` on EXISTING channels (camera canary: position −30z, render moved, undoable) | 2026-11-29 ~10:45 |
-| **SAFE + VISIBLE (materials)** | guarded `CreateControlledValue` + `CreateConnection` (`DmeConnectionOperator.AddOutput` to override materials) + guarded control-value write + timeline re-eval; slider renders, session-saveable | 2026-12-01 cloak setup |
-| **FATAL — dual-driver** | channel creation wired onto rig-driven attributes (crash #4) | "error in the undo system" despite a held `CUndoScopeGuard` |
-| **FATAL — undo invariant** | any DME mutation without an active scope guard, incl. element-creating probes (crashes #3, #10, #12, #14) | tier0/vstdlib assert dumps |
-| **FATAL — UI-mode mutation** | `SetTimelineMode` (crash #2) | assert in timeline switch |
-| **FATAL — texture reload** | `mat_reloadtextures` / `mat_reloadallmaterials`; use `mat_reloadmaterial` instead (crash #7) | null read in shaderapidx9.dll |
-| **FATAL — material shader tampering** | `IMaterial.Refresh()`/`ColorModulate` mixed with typed overrides (crashes #8/#9); runtime combo-key writes like `$cloakpassenabled` on VMTs lacking it (crash #15); many channels writing material vars (crash #11) | AVs in shaderapidx9.dll / DEP jump |
-| **FATAL — selection/query** | selection+`GetPosition` with raw dags / `FindDag` kwargs / `.transform` chain (crash #1) | null-deref in ifm.dll |
-| **NO-OP headless** | `sfm.Move`/`Rotate`/`FindDag`/`SelectAll`/`CreateAnimationSet` by name | resolve nothing; returns cleanly, changes nothing |
+| Class                                 | Calls                                                                                                                                                                                                               | Evidence                                                    |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| **SAFE from pump**                    | element-tree reads, attribute reads, `ExecuteGameCommand`, `ProcessEvents`, head time, session queries                                                                                                              | many repeated successes                                     |
+| **SAFE + VISIBLE**                    | guarded `log.SetKey` on EXISTING channels (camera canary: position −30z, render moved, undoable)                                                                                                                    | 2026-11-29 ~10:45                                           |
+| **SAFE + VISIBLE (materials)**        | guarded `CreateControlledValue` + `CreateConnection` (`DmeConnectionOperator.AddOutput` to override materials) + guarded control-value write + timeline re-eval; slider renders, session-saveable                   | 2026-12-01 cloak setup                                      |
+| **FATAL — dual-driver**               | channel creation wired onto rig-driven attributes (crash #4)                                                                                                                                                        | "error in the undo system" despite a held `CUndoScopeGuard` |
+| **FATAL — undo invariant**            | any DME mutation without an active scope guard, incl. element-creating probes (crashes #3, #10, #12, #14)                                                                                                           | tier0/vstdlib assert dumps                                  |
+| **FATAL — UI-mode mutation**          | `SetTimelineMode` (crash #2)                                                                                                                                                                                        | assert in timeline switch                                   |
+| **FATAL — texture reload**            | `mat_reloadtextures` / `mat_reloadallmaterials`; use `mat_reloadmaterial` instead (crash #7)                                                                                                                        | null read in shaderapidx9.dll                               |
+| **FATAL — material shader tampering** | `IMaterial.Refresh()`/`ColorModulate` mixed with typed overrides (crashes #8/#9); runtime combo-key writes like `$cloakpassenabled` on VMTs lacking it (crash #15); many channels writing material vars (crash #11) | AVs in shaderapidx9.dll / DEP jump                          |
+| **FATAL — selection/query**           | selection+`GetPosition` with raw dags / `FindDag` kwargs / `.transform` chain (crash #1)                                                                                                                            | null-deref in ifm.dll                                       |
+| **NO-OP headless**                    | `sfm.Move`/`Rotate`/`FindDag`/`SelectAll`/`CreateAnimationSet` by name                                                                                                                                              | resolve nothing; returns cleanly, changes nothing           |
 
 **Mutation rule for the bridge:** all mutations run inside an undo
 scope guard, target only attributes whose single driver is the channel
 being keyed (never rig-driven attributes), and are verified one at a
-time with ping checkpoints and visual (GDI screenshot) comparison.
+time with ping.
 
 ## Crash #1 — 2026-11-29 08:57:23, selection/transform probe
 
@@ -284,18 +284,18 @@ time with ping checkpoints and visual (GDI screenshot) comparison.
 
 ## Verified facts from the dump
 
-| Fact | Value |
-|---|---|
-| Dump file | `D:\Games\Steam\steamapps\common\SourceFilmmaker\game\sfm_crash_20261129085723_1.mdmp` |
-| Process | sfm.exe, 32-bit x86 |
-| Exception | `EXCEPTION_ACCESS_VIOLATION` (0xC0000005) |
-| AV type | **read** of address **0x00000000** (null-pointer dereference) |
-| Faulting instruction | VA 0x5939BA6F = **ifm.dll+0x74ba6f** |
-| ifm.dll on disk | `game\bin\tools\ifm.dll`, loaded base 0x58C50000 |
-| ifm.dll SHA-256 | `12504c248047e181d31a8500fb6693d1a2d3c805e841fc2227e41aa4e2d2b47e` |
-| Faulting thread | 6788 |
-| Registers | `ebx=0`, `ecx=0` (null-this-pointer pattern), `eax=0x032F0D01` (DME-handle-like tagged value), `esi=0x1DE9D52C`, `edi=0x5939B950` (ifm.dll+0x74B950, near EIP), `ebp=0x010FD550`, `esp=0x010FD430` |
-| Stack walk | EBP chain unusable (FPO-style build); raw stack scan polluted by the crash handler's own frames (a full module-base table sits on the stack); the faulting EIP itself appears at esp+0x660, consistent with the OS exception-dispatch context |
+| Fact                 | Value                                                                                                                                                                                                                                         |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Dump file            | `D:\Games\Steam\steamapps\common\SourceFilmmaker\game\sfm_crash_20261129085723_1.mdmp`                                                                                                                                                        |
+| Process              | sfm.exe, 32-bit x86                                                                                                                                                                                                                           |
+| Exception            | `EXCEPTION_ACCESS_VIOLATION` (0xC0000005)                                                                                                                                                                                                     |
+| AV type              | **read** of address **0x00000000** (null-pointer dereference)                                                                                                                                                                                 |
+| Faulting instruction | VA 0x5939BA6F = **ifm.dll+0x74ba6f**                                                                                                                                                                                                          |
+| ifm.dll on disk      | `game\bin\tools\ifm.dll`, loaded base 0x58C50000                                                                                                                                                                                              |
+| ifm.dll SHA-256      | `12504c248047e181d31a8500fb6693d1a2d3c805e841fc2227e41aa4e2d2b47e`                                                                                                                                                                            |
+| Faulting thread      | 6788                                                                                                                                                                                                                                          |
+| Registers            | `ebx=0`, `ecx=0` (null-this-pointer pattern), `eax=0x032F0D01` (DME-handle-like tagged value), `esi=0x1DE9D52C`, `edi=0x5939B950` (ifm.dll+0x74B950, near EIP), `ebp=0x010FD550`, `esp=0x010FD430`                                            |
+| Stack walk           | EBP chain unusable (FPO-style build); raw stack scan polluted by the crash handler's own frames (a full module-base table sits on the stack); the faulting EIP itself appears at esp+0x660, consistent with the OS exception-dispatch context |
 
 Registers strongly suggest a **C++ member call on a null object** (`ecx=0`
 is the classic `this` register) or a null vtable/callback dereference, with
@@ -322,7 +322,7 @@ A single `execute_python` probe containing, in order:
    built-in `sfm` module; `GetCurrentAnimationSet()` was `null` throughout
    the session; the register pattern (null `this`/`ecx`, DME handle in
    `eax`) matches an engine-side selection/transform query dereferencing a
-   null context. **Note:** the same calls with a *transform control*
+   null context. **Note:** the same calls with a _transform control_
    selected did NOT crash earlier — they returned `None` safely.
 2. **`sfm.FindDag` with undocumented `animSet=` kwargs** — SWIG keyword
    mismatch handling in the built-in module is untested territory.

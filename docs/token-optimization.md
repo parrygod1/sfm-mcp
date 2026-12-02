@@ -23,7 +23,8 @@ relative estimates, not billing figures.
   reads for 45 s, invalidated by any write.
 - `animate` / `animate_batch` accept `verify=true`, which samples logged
   values at the anchor frames inside the same call.
-- **Redundancy trim (v0.3):** 46 → 35 advertised tools. Removed
+- **Redundancy trim (v0.3):** 46 → 35 advertised tools (34 after the later
+  screenshot tool was removed). Removed
   `animate_rot` / `animate_pos` / `animate_value` and `key_rot` / `key_pos` /
   `key_value` (all replaced by `animate(op="rot"|"pos"|"value",
   anchors=...)`; a single anchor is a single-frame key),
@@ -54,7 +55,7 @@ relative estimates, not billing figures.
 
 ```
 agent (OpenCode / any MCP client)
-  │  MCP stdio, JSON-RPC, 35 tool definitions + server INSTRUCTIONS
+  │  MCP stdio, JSON-RPC, 34 tool definitions + server INSTRUCTIONS
 sfm_mcp_server.py        Python 3.10+, mcp>=2 SDK
   │  JSON-over-TCP, one long-lived socket (v0.2), 127.0.0.1:<port>
 sfm_bridge.py            Python 2.7 INSIDE SFM; QTimer pump runs every tool
@@ -73,7 +74,7 @@ does not use that capability today.
 ### 1.2 Original tool inventory (46 tools, before the trim)
 
 This section describes the pre-optimization surface for context. The current
-35-tool surface is summarized in "What landed" above.
+34-tool surface is summarized in "What landed" above.
 
 | Group | Tools | Count |
 |---|---|---|
@@ -116,7 +117,7 @@ that stays in context for the rest of the session.
 Good: full scene/control discovery, local-space pose reads, durable undoable
 keys, sparse Bezier animation, flexes, bodygroups, material/skin overrides,
 native model/camera/light creation, native rig menu, console commands, raw
-Python, GDI screenshots.
+Python.
 
 Limits that matter for optimization: no world-space reads, no script-based
 Animation Set Editor selection, selection-based engine queries can crash,
@@ -359,7 +360,7 @@ the live pose or key logs.
 ### Phase 3 — tool surface and client config
 
 **3.1** Use the client's tool allowlist if available to hide rarely used
-tools (`launch_sfm`, `screenshot_window`, `run_console_command`,
+tools (`launch_sfm`, `run_console_command`,
 `anim_set_select_status`, `execute_python`) from the default set, reachable
 via `help` / explicit call. Verify the exact OpenCode config key before
 documenting it; do not assume `.mcp.json`'s `"tools": ["*"]` semantics apply

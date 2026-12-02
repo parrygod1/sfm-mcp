@@ -13,8 +13,6 @@ The server always starts, even when SFM/the bridge is down. Tool calls then
 return a clear "bridge not reachable" message instead of failing silently.
 """
 
-import ctypes
-import ctypes.wintypes as wt
 import json
 import os
 import socket
@@ -23,15 +21,12 @@ import sys
 import threading
 import time
 
-from PIL import Image, ImageGrab
-
 from mcp.server.mcpserver import MCPServer
 from mcp.types import ToolAnnotations
 
 # Machine-specific values come from config.py next to this file
 # (see config.example.py). Environment variables override.
 _HERE = os.path.dirname(os.path.abspath(__file__))
-_PROJ_SHOTS_DIR = os.path.join(_HERE, "shots")
 
 
 def _load_config():
@@ -82,7 +77,7 @@ def _current_bridge_port():
             pass
     return BRIDGE_PORT
 
-INSTRUCTIONS = """Source Filmmaker control bridge (35 tools).
+INSTRUCTIONS = """Source Filmmaker control bridge (34 tools).
 
 Prerequisites: SFM running with a session open and the bridge active
 (execfile(r"<MCP_HOME>\\sfm_bridge.py") if not auto-started).
@@ -222,44 +217,6 @@ def _call_str(tool, **args):
     return text
 
 
-def _find_sfm_window():
-    """Locate the SFM main window, minimized or not.
-
-    Returns (hwnd, title, was_minimized) or None."""
-    user32 = ctypes.windll.user32
-    found = []
-
-    @ctypes.WINFUNCTYPE(ctypes.c_bool, wt.HWND, wt.LPARAM)
-    def enum_proc(hwnd, lparam):
-        length = user32.GetWindowTextLengthW(hwnd)
-        if length > 0 and user32.IsWindowVisible(hwnd):
-            buf = ctypes.create_unicode_buffer(length + 1)
-            user32.GetWindowTextW(hwnd, buf, length + 1)
-            # SFM's main window ends with "Source Filmmaker [Beta]";
-            # exclude other apps that merely mention SFM (e.g. the
-            # OpenCode window running this project's session).
-            if ("Source Filmmaker [Beta]" in buf.value and
-                    "OpenCode" not in buf.value):
-                found.append((hwnd, buf.value,
-                              bool(user32.IsIconic(hwnd))))
-        return True
-
-    user32.EnumWindows(enum_proc, 0)
-    best = None
-    for hwnd, title, iconic in found:
-        rect = wt.RECT()
-        user32.GetWindowRect(hwnd, ctypes.byref(rect))
-        # minimized windows report the -32000 sentinel; area is only
-        # used for ranking - validity is re-checked after restore
-        area = max(0, rect.right - rect.left) * \
-            max(0, rect.bottom - rect.top)
-        if best is None or area > best[0]:
-            best = (area, hwnd, title, iconic)
-    if best is None:
-        return None
-    return (best[1], best[2], bool(best[3]))
-
-
 mcp = MCPServer("sfm", instructions=INSTRUCTIONS, version="0.3.0")
 
 # Full tool docs live here; the client sees only a one-line description.
@@ -300,7 +257,6 @@ _SHORT = {
     "audit_anim": "Compact log-health summary; full=True for every key frame.",
     "animate_batch": "Write many animation ops in one call. plan=JSON list of ops.",
     "save_session": "Save the document to a full .dmx path.",
-    "screenshot_window": "GDI screenshot of the SFM window (saved PNG path returned).",
     "execute_python": "Run Python 2.7 inside SFM. Last resort; can crash SFM.",
 }
 
@@ -315,69 +271,6 @@ def _tool(*dargs, **dkwargs):
         fn.__doc__ = _SHORT.get(name, doc.split("\n")[0] if doc else name)
         return mcp.tool(*dargs, **dkwargs)(fn)
     return deco
-
-
-@_tool()
-def screenshot_window(path: str = "") -> str:
-    """Windows-level (GDI) screenshot of the SFM window - captures the
-    CURRENT frame on screen. If SFM is minimized it is restored for the
-    capture and left restored afterwards; re-minimizing this build can leave
-    the viewport on an empty gray map. If it is merely unfocused it is
-    brought to front first. In-source captures were removed: Qt grabWidget
-    returns stale D3D content, and the engine 'screenshot' command captures
-    something else entirely (user-verified). Default saves under
-    <MCP_HOME>/shots/."""
-    try:
-        ctypes.windll.shcore.SetProcessDpiAwareness(2)
-    except Exception:
-        pass
-    user32 = ctypes.windll.user32
-    try:
-        found = _find_sfm_window()
-    except Exception as e:
-        return "ERROR: window lookup failed: %s" % e
-    if not found:
-        return ("ERROR: no 'Source Filmmaker [Beta]' window found "
-                "(not even minimized)")
-    hwnd, title, was_min = found
-    SW_RESTORE = 9
-    if was_min:
-        try:
-            user32.ShowWindow(hwnd, SW_RESTORE)
-        except Exception:
-            pass
-    try:
-        user32.SetForegroundWindow(hwnd)
-    except Exception:
-        pass
-    if was_min:
-        time.sleep(0.8)  # let the restored window repaint a frame
-    try:
-        rect = wt.RECT()
-        user32.GetWindowRect(hwnd, ctypes.byref(rect))
-        if rect.right - rect.left < 50 or rect.bottom - rect.top < 50:
-            return ("ERROR: window rect invalid after restore - raise "
-                    "SFM manually and retry")
-        bbox = (max(0, rect.left), max(0, rect.top),
-                rect.right, rect.bottom)
-        out = path or os.path.join(
-            _PROJ_SHOTS_DIR, "window_%d.png" % int(time.time()))
-        d = os.path.dirname(out)
-        if d and not os.path.isdir(d):
-            os.makedirs(d)
-        img = ImageGrab.grab(bbox=bbox)
-        img.save(out)
-    except Exception as e:
-        return "ERROR: grab failed: %s" % e
-    finally:
-        # Intentionally leave SFM restored. This build can return from a
-        # minimized state with an empty gray viewport, so auto-minimizing
-        # after capture is unsafe.
-        pass
-    return json.dumps({"path": out, "size": list(img.size),
-                       "window": title[:80],
-                       "was_minimized": was_min,
-                       "left_restored": True}, indent=2)
 
 
 @_tool()

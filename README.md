@@ -90,7 +90,6 @@ Detailed usage lives in the docs and in [`agents.md`](agents.md).
 - [Constraints and IK findings](docs/constraints-and-ik.md)
 - [Lighting](docs/lighting.md)
 - [Cameras](docs/cameras.md)
-- [Screenshots](docs/screenshots.md)
 - [Sessions](docs/sessions.md)
 - [SFM autostart](docs/sfm-autostart.md)
 - [Crash forensics](docs/crash-forensics.md)
