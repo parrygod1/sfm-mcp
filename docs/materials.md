@@ -144,39 +144,80 @@ The bridge helper in [tools/material_anim.py](../tools/material_anim.py) impleme
   VMT-enabled materials visually cloak. Ask the user before touching VMTs.
   This parameter likely requires SFM restart and may be prone to causing crashes.
 
-## Animatable material controls (agnostic pattern)
+## Animatable material controls (one-call helper)
 
-Any numeric/color material parameter on override materials can be exposed as
-one animatable slider with this recipe — no `sfm.CreateAnimationSet`, no
-mouse, no per-material channels:
+Any animatable material parameter on existing override elements can be
+exposed as one slider with a single call to
+`setup_animatable_material_param` in [tools/material_anim.py](../tools/material_anim.py)
+— no `sfm.CreateAnimationSet`, no mouse, no per-material channels.
 
-1. **Overrides:** make sure each material has a named `DmeMaterial`
-   override element and the target attribute with the correct DME type
-   (string-typed numeric attributes parse as 0 — see the type table above).
-2. **Control:** `sfmUtils.CreateControlledValue(control, 'value', type,
-value, animSet, shot)` creates the control, its channel, and the value
-   element the channel writes to.
-3. **Fan-out:** `conn = sfmUtils.CreateConnection(control + '_conn',
-value_element, 'value', animSet)`, then `conn.AddOutput(element, attr)`
-   for every material. A `DmeChannel` has exactly one output, so this
-   connection operator is the only way one control can drive N materials.
-4. **Visibility:** `group = animSet.FindOrAddControlGroup(
-anim_set.GetRootControlGroup(), 'GroupName')` and
-   `group.AddControl(control)`.
-5. **Evaluate:** connection outputs apply on the next evaluated frame;
-   force it with `sfmApp.SetHeadTimeInFrames(sfmApp.GetHeadTimeInFrames())`
-   and pump a frame (`refresh_frame`).
-6. **Guard:** every step runs inside `vs.CUndoScopeGuard` — unguarded
-   writes assert SFM's undo system, _including throwaway probes_.
+### Pipeline
 
-The bridge helper `tools/material_anim.py` implements this (loaded on
-demand like `tools/material_ops.py`):
+1. **Preflight (no mutation):** `preflight_animatable_material_param` checks
+   that the attribute kind is animatable, every target material already has
+   an override element, the attribute and extra parameters have no type
+   conflicts, and the control, connection and channel names are free. Every
+   problem is reported together in one `ValueError`. A rejected request opens
+   no undo scope and leaves the scene untouched.
+2. **One undo scope:** `vs.CUndoScopeGuard` covers all remaining steps, so
+   the whole setup is one Ctrl+Z entry.
+3. **Typed channel:** the control's channel log is chosen by attribute kind
+   (table below). `float` uses `sfmUtils.CreateControlledValue` (live-proven).
+   Every other kind uses `create_typed_controlled_value`, which mirrors
+   sfmUtils' channel setup but builds the typed log.
+   `sfmUtils.CreateChannel` always builds a `DmeFloatLog`, so non-float
+   controls cannot use it.
+4. **Fan-out:** one `DmeConnectionOperator` (`<control>_conn`) with
+   `AddOutput(element, attr)` per material. A `DmeChannel` has one output.
+5. **Group:** the control is added to the named control group.
+6. **Evaluate:** `set_control_value` writes the value undo-guarded and forces
+   re-evaluation (`SetHeadTimeInFrames(GetHeadTimeInFrames())`).
+
+Override elements are never created by this helper. Create them in SFM first
+with *Add Override Materials*; creating unnamed typed override elements from
+the bridge crashed SFM (crashes #8, #9).
+
+### Animatable kinds and log types
+
+| Kind (`attr_type`) | Typed log element | DME attribute | Example attribute | Default value |
+| --- | --- | --- | --- | --- |
+| `float` | `DmeFloatLog` | `AT_FLOAT` (3) | `$cloakfactor` | `0.0` |
+| `int` | `DmeIntLog` | `AT_INT` (2) | `$detailframe` | `0` |
+| `bool` | `DmeBoolLog` | `AT_BOOL` (4) | `$phong` | `False` |
+| `color` | `DmeColorLog` | `AT_COLOR` (8) | `$cloakcolortint` | `vs.Color(255,255,255,255)` |
+| `vector2` | `DmeVector2Log` | `AT_VECTOR2` (9) | (any 2-float param) | `vs.Vector2D(...)` |
+| `vector3` | `DmeVector3Log` | `AT_VECTOR3` (10) | `$color2` | `vs.Vector(1, 1, 1)` |
+| `vector4` | `DmeVector4Log` | `AT_VECTOR4` (11) | (any 4-float param) | `vs.Vector4D(...)` |
+| `qangle` | `DmeQAngleLog` | `AT_QANGLE` (12) | (rotation params) | `vs.QAngle(0, 0, 0)` |
+| `quaternion` | `DmeQuaternionLog` | `AT_QUATERNION` (13) | (rotation params) | `vs.Quaternion(...)` |
+
+Strings, binaries, times and matrices are rejected for controls. The nine
+log classes above exist in this SFM build's `vs/movieobjects.py`. Which kinds
+are safe to animate on a given material var must still be checked in
+SFM; see the status note below.
+
+### One-call recipes
+
+Vector3 (shirt tint through `$color2`, the case that needed custom SFM code
+before):
 
 ```python
 ns = {}
 execfile(r"<MCP_HOME>\tools\material_anim.py", ns)
 shot = sfmApp.GetShots()[0]
 aset = [a for a in shot.animationSets if a.GetName() == "miss_pauling1"][0]
+ns["setup_animatable_material_param"](
+    aset, shot,
+    control_name="shirt_color2", attr_name="$color2", attr_type="vector3",
+    default_value=vs.Vector(1, 1, 1), group_name="Color",
+    materials=["pauling_shirt_1", "pauling_shirt_2"],
+    vs=vs, sfm_utils=sfmUtils)
+```
+
+Cloak (float, with the workshop script's extra parameters; the cloaking
+pattern used on `miss_pauling1`, live-proven as a float control):
+
+```python
 ns["setup_animatable_material_param"](
     aset, shot,
     control_name="cloak", attr_name="$cloakfactor", attr_type="float",
@@ -189,10 +230,65 @@ ns["setup_animatable_material_param"](
 ns["set_control_value"](aset, "cloak", 1.0, vs, sfmApp)
 ```
 
-`set_control_value` writes the slider value undo-guarded and forces
-re-evaluation; `read_param_values` reads back every material;
-`cleanup_animatable_material_param` removes control, channel and connection
-operator in one Ctrl+Z entry.
+Color (for a `$cloakcolortint`-style slider) uses the same call with
+`attr_type="color"` and a `vs.Color(...)` default.
+
+### Other helpers
+
+- `preflight_animatable_material_param(...)` runs the checks alone. Use it
+  to validate a plan before any write.
+- `set_control_value` writes the slider value and re-evaluates.
+- `read_param_values` reads `attr_name` from every override element.
+- `cleanup_animatable_material_param` removes the control, its channel and
+  its connection operator in one Ctrl+Z entry.
+
+### Tests
+
+`tests/test_material_anim.py` runs on the host with synthetic fakes (no SFM):
+
+```
+python -m unittest tests.test_material_anim -v
+```
+
+It covers: `_undo_scope` as a context manager (released on normal exit and on
+exceptions); the kind-to-log mapping for every animatable kind and for type
+ids; rejection of unsupported kinds and unknown types; each preflight
+rejection (missing material, type conflict, existing control, connection and
+channel, duplicate material, extra-parameter conflict, all problems reported
+together); that a rejected setup opens no undo scope and makes no mutating
+calls; and that each kind selects the expected log element and uses exactly
+one undo scope.
+
+### Status and limits
+
+- **Verified in SFM:** the float cloak control (`sfmUtils.CreateControlledValue`
+  + `DmeConnectionOperator` fan-out + guarded value write + re-evaluation),
+  live on `miss_pauling1`.
+- **Implemented, not yet live-verified in SFM:** the typed log path for every
+  non-float kind, including the vector3 `$color2` recipe. Host tests cover the
+  selection logic and the call sequence, not the engine's evaluation of the
+  channel. Before relying on a non-float control, run this checklist in a
+  throwaway session first:
+  1. The override element already exists and has the target attribute with
+     the expected type (`list_overrides`, then a typed read-back).
+  2. The setup call succeeds and raises no error.
+  3. `set_control_value` changes a value, and `read_param_values` shows the
+     new value on every material after a frame pump.
+  4. The slider is visible in the Animation Set Editor, in the named group.
+  5. Save is not needed to test it; if SFM crashes, stop and triage (see
+     `docs/crash-forensics.md`).
+- **Limits that apply to every kind:**
+  - Shader-combo keys (`$cloakpassenabled`, `$emissiveblendenabled`, ...)
+    must come from the VMT. A control cannot enable them, and runtime writes
+    of such keys crashed SFM (crash #15).
+  - Runtime material-var writes (`IMaterialVar.SetValueAutodetectType`,
+    `ColorModulate`) are discarded on rebuild and mixed with typed overrides
+    they crashed SFM (crashes #8, #11). Use typed override attributes only.
+  - Only one output per channel: fan-out to N materials always goes through
+    the connection operator.
+  - An animatable parameter is only visible on materials whose shader uses
+    it. A control on a parameter the VMT's shader ignores may show no effect.
+    Check the VMT first.
 
 ## Direct VMT edits
 

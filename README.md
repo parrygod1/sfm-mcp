@@ -92,3 +92,4 @@ Detailed usage lives in the docs and in [`agents.md`](agents.md).
 - [Sessions](docs/sessions.md)
 - [SFM autostart](docs/sfm-autostart.md)
 - [Crash forensics](docs/crash-forensics.md)
+- [Token-cost analysis and optimization plan](docs/token-optimization.md)

@@ -62,7 +62,13 @@ Consequences in the tools:
   `SetHeadTimeInFrames(GetHeadTimeInFrames())` + a frame pump).
   `sfmUtils.CreateControlledValue` / `CreateConnection` /
   `AddAttributeToElement` / `FindOrAddControlGroup` all work from the
-  bridge (live-proven); `tools/material_anim.py` wraps them.
+  bridge (live-proven for float controls); `tools/material_anim.py` wraps
+  them.
+- **`sfmUtils.CreateChannel` always builds a `DmeFloatLog`** (its
+  `SetKey(DmeTime_t(0), defaultValue)` assumes a float). Non-float
+  controls must build the channel with the typed log class instead
+  (`DmeVector3Log`, `DmeColorLog`, ...). `material_anim.py` does this in
+  `create_typed_controlled_value`, which is not yet live-verified.
 - **Runtime material-var writes** (`IMaterialVar.SetValueAutodetectType`,
   e.g. `$color2`) are in-memory only and are discarded when SFM rebuilds
   overridden materials from the VMT at render time. Shader-combo keys
