@@ -15,6 +15,7 @@ return a clear "bridge not reachable" message instead of failing silently.
 
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -24,22 +25,47 @@ import time
 from mcp.server.mcpserver import MCPServer
 from mcp.types import ToolAnnotations
 
-# Machine-specific values come from config.py next to this file
-# (see config.example.py). Environment variables override.
+# Per-machine values live in %LOCALAPPDATA%\SFM-MCP\config.py (Workshop
+# install) or config.py next to this file (development checkout).
+# Environment variables override.
 _HERE = os.path.dirname(os.path.abspath(__file__))
 
 
+def _state_dir():
+    path = os.environ.get("SFM_MCP_STATE_DIR", "")
+    if path:
+        return path
+    base = os.environ.get("LOCALAPPDATA", "")
+    if not base:
+        base = os.path.expanduser(os.path.join("~", ".local", "share"))
+    return os.path.join(base, "SFM-MCP")
+
+
+def _config_candidates():
+    override = os.environ.get("SFM_MCP_CONFIG", "")
+    if override:
+        yield override
+    yield os.path.join(_state_dir(), "config.py")
+    yield os.path.join(_HERE, "config.py")
+
+
 def _load_config():
-    """Import config.py if present; env vars override; missing values
-    stay None and the tools that need them raise a clear error."""
+    """Execute the first config.py found; env vars override.
+    Missing values stay None and only the tools that need them complain."""
     cfg = {}
-    sys.path.insert(0, _HERE)
-    try:
-        import config  # noqa
-        cfg = {k: getattr(config, k) for k in
-               ("MCP_HOME", "SFM_GAME_DIR", "SFM_EXE", "DEFAULT_SESSION")}
-    except Exception:
-        pass
+    for path in _config_candidates():
+        if not os.path.isfile(path):
+            continue
+        namespace = {"__file__": path}
+        try:
+            with open(path, "r", encoding="utf-8") as handle:
+                exec(compile(handle.read(), path, "exec"), namespace)
+        except Exception:
+            continue
+        cfg = {k: namespace[k] for k in
+               ("MCP_HOME", "SFM_GAME_DIR", "SFM_EXE", "DEFAULT_SESSION")
+               if namespace.get(k)}
+        break
     for key in ("SFM_GAME_DIR", "SFM_EXE", "SFM_SESSION"):
         v = os.environ.get(key)
         if v:
@@ -67,30 +93,42 @@ def _current_bridge_port():
             return int(override)
         except ValueError:
             pass
-    game = SFM_GAME_DIR
-    if game:
+    candidates = [os.path.join(_state_dir(), "bridge_config.json")]
+    if SFM_GAME_DIR:
+        candidates.append(os.path.join(
+            SFM_GAME_DIR, "sfmmcp", "bridge_config.json"))
+    for path in candidates:
         try:
-            path = os.path.join(game, "sfmmcp", "bridge_config.json")
             with open(path, "r", encoding="utf-8") as handle:
                 return int(json.load(handle).get("port", BRIDGE_PORT))
         except Exception:
-            pass
+            continue
     return BRIDGE_PORT
 
-INSTRUCTIONS = """Source Filmmaker control bridge (34 tools).
+
+def _runtime_version():
+    try:
+        with open(os.path.join(_HERE, "version.json"), "r",
+                  encoding="utf-8") as handle:
+            return str(json.load(handle).get("version") or "0.0.0")
+    except Exception:
+        return "0.0.0"
+
+
+INSTRUCTIONS = """Source Filmmaker control bridge (35 tools).
 
 Prerequisites: SFM running with a session open and the bridge active
-(execfile(r"<MCP_HOME>\\sfm_bridge.py") if not auto-started).
+(auto-started by the Workshop addon, or execfile(r"<MCP_HOME>\\sfm_bridge.py")).
 
 Call `ping` first. Open with `scene_snapshot()` or `batch_call([...])`
-instead of long discovery chains. Use `help(topic)` for full documentation
-of any tool or material operation. Safety rules and workflows: AGENTS.md
-and the relevant skill. `get_transform` is LOCAL space; `apply_native_rig`
-takes control of the mouse and needs approval.
+instead of long discovery chains. Before scene work, call `docs("agents")`
+and load the matching skill from `docs()`. Use `help(topic)` for individual
+tool docs. Safety rules: AGENTS.md. `get_transform` is LOCAL space;
+`apply_native_rig` takes control of the mouse and needs approval.
 """
 
 
-_LOG_DIR = os.path.join(_HERE, "logs")
+_LOG_DIR = os.path.join(_state_dir(), "logs")
 _BRIDGE_SOCK = None
 _SOCK_LOCK = threading.RLock()
 _RESULT_CACHE = {}
@@ -217,7 +255,8 @@ def _call_str(tool, **args):
     return text
 
 
-mcp = MCPServer("sfm", instructions=INSTRUCTIONS, version="0.3.0")
+mcp = MCPServer("sfm", instructions=INSTRUCTIONS,
+                version=_runtime_version())
 
 # Full tool docs live here; the client sees only a one-line description.
 # help(topic) returns the original text on demand.
@@ -257,6 +296,7 @@ _SHORT = {
     "audit_anim": "Compact log-health summary; full=True for every key frame.",
     "animate_batch": "Write many animation ops in one call. plan=JSON list of ops.",
     "save_session": "Save the document to a full .dmx path.",
+    "docs": "Read AGENTS.md, a skill, or a reference doc; docs() lists topics.",
     "execute_python": "Run Python 2.7 inside SFM. Last resort; can crash SFM.",
 }
 
@@ -567,6 +607,111 @@ def help(topic: str = "") -> str:
     if text is None:
         return "ERROR: unknown topic %r; call help() for the topic list" % topic
     return text
+
+
+_DOC_LIMIT = 40000
+
+
+def _doc_agents_path():
+    for rel in ("agent/AGENTS.md", "AGENTS.md"):
+        path = os.path.join(_HERE, *rel.split("/"))
+        if os.path.isfile(path):
+            return path
+    return ""
+
+
+def _doc_skills_dir():
+    for rel in ("agent/skills", ".agents/skills"):
+        path = os.path.join(_HERE, *rel.split("/"))
+        if os.path.isdir(path):
+            return path
+    return ""
+
+
+def _doc_skill_entries():
+    base = _doc_skills_dir()
+    entries = []
+    if not base:
+        return entries
+    for name in sorted(os.listdir(base)):
+        path = os.path.join(base, name, "SKILL.md")
+        if not os.path.isfile(path):
+            continue
+        description = ""
+        try:
+            with open(path, "r", encoding="utf-8") as handle:
+                text = handle.read()
+            if text.startswith("---"):
+                head = text.split("---", 2)[1]
+                for line in head.splitlines():
+                    if line.strip().startswith("description:"):
+                        description = line.split(":", 1)[1].strip()
+        except Exception:
+            pass
+        entries.append((name, path, description))
+    return entries
+
+
+def _doc_topics():
+    topics = ["agents"]
+    skills = _doc_skill_entries()
+    if skills:
+        topics.append("skills")
+        topics.extend("skill:" + name for name, _path, _desc in skills)
+    docs_dir = os.path.join(_HERE, "docs")
+    if os.path.isdir(docs_dir):
+        for name in sorted(os.listdir(docs_dir)):
+            if name.endswith(".md"):
+                topics.append("doc:" + name[:-3])
+    return topics
+
+
+def _read_doc(path):
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            text = handle.read()
+    except Exception as exc:
+        return "ERROR: %s" % exc
+    if len(text) > _DOC_LIMIT:
+        text = text[:_DOC_LIMIT] + "\n\n[truncated at %d chars]" % _DOC_LIMIT
+    return text
+
+
+@_tool()
+def docs(topic: str = "") -> str:
+    """Read the workflow guide, a skill, or a reference doc.
+
+    Call with no topic to list them. Topics: agents (AGENTS.md), skills
+    (JSON summary), skill:<id> (SKILL.md), doc:<name> (docs/<name>.md).
+    Load docs("agents") and the skill matching your task before scene work.
+    """
+    if not topic:
+        return json.dumps({"topics": _doc_topics()}, separators=(",", ":"))
+    if topic == "agents":
+        path = _doc_agents_path()
+        if not path:
+            return "ERROR: AGENTS.md is not shipped with this runtime"
+        return _read_doc(path)
+    if topic == "skills":
+        return json.dumps(
+            [{"id": name, "description": desc}
+             for name, _path, desc in _doc_skill_entries()],
+            separators=(",", ":"))
+    if topic.startswith("skill:"):
+        wanted = topic[len("skill:"):]
+        for name, path, _desc in _doc_skill_entries():
+            if name == wanted:
+                return _read_doc(path)
+        return "ERROR: unknown skill %r; docs() lists skills" % wanted
+    if topic.startswith("doc:"):
+        name = topic[len("doc:"):]
+        if not re.match(r"^[A-Za-z0-9_-]+$", name):
+            return "ERROR: invalid doc name %r" % name
+        path = os.path.join(_HERE, "docs", name + ".md")
+        if os.path.isfile(path):
+            return _read_doc(path)
+        return "ERROR: unknown doc %r; docs() lists docs" % name
+    return "ERROR: unknown topic %r; docs() lists topics" % topic
 
 
 @_tool()

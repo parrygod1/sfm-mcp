@@ -25,7 +25,11 @@ scene work through your harness's skill mechanism, and follow it exactly:
 ## Read first
 
 Before doing scene work, read the relevant docs (the skills above encode
-their must-follow steps; consult a doc for the full evidence and details):
+their must-follow steps; consult a doc for the full evidence and details).
+
+If the runtime is the Workshop addon there is no repo checkout on disk: use
+`docs("agents")`, `docs()` and `docs("skill:<id>")` instead of these relative
+links. The same files ship inside the addon.
 
 | Task                               | Read                                                                     |
 | ---------------------------------- | ------------------------------------------------------------------------ |
@@ -98,6 +102,51 @@ do not copy game assets into the repo.
    Do not call `save_session` after the work is done unless the user explicitly
    asks. The pre-change save from step 3 is the only save made by default.
 
+## Protocol
+
+Three layers, and only one of them speaks MCP:
+
+```
+MCP client  --MCP JSON-RPC over stdio-->  sfm_mcp_server.py
+sfm_mcp_server.py  --line-delimited JSON over TCP-->  sfm_bridge.py (in SFM)
+sfm_bridge.py  --direct calls, main thread-->  sfm / sfmApp / vs / PySide
+```
+
+- The bridge is **not** an MCP server. Never point an MCP client at the bridge
+  port; the bridge does no `initialize` handshake, `tools/list`, or `tools/call`.
+  `sfm_mcp_server.py` is the only process that speaks MCP to the client.
+- Request: one JSON object per line, `args` optional.
+
+  ```json
+  {"tool": "ping", "args": {}}
+  ```
+
+- Reply: exactly one line.
+
+  ```json
+  {"ok": true, "data": {}}
+  {"ok": false, "error": "...", "traceback": "..."}
+  ```
+
+- One connection may carry many requests; the Python 3 server keeps a single
+  long-lived socket. Requests run on SFM's main thread; a stall returns
+  `ok:false` with "bridge main-thread timeout" after 120 s.
+- Unknown tools return immediately with an `available` list of bridge tools.
+- Send a JSON object, not an array: a JSON-RPC batch is not supported and can
+  block until the timeout.
+- Port comes from `%LOCALAPPDATA%\SFM-MCP\bridge_config.json` (dev override:
+  `SFM_MCP_STATE_DIR`; default 7250; the `SFM_MCP_PORT` environment variable is
+  a diagnostic override). Read it before probing; this machine may use a
+  non-default port.
+- Raw probe from outside SFM:
+
+  ```powershell
+  py -3 -c "import socket,json;s=socket.create_connection(('127.0.0.1',7250));s.sendall((json.dumps({'tool':'ping','args':{}})+'\n').encode());print(s.makefile('r').readline())"
+  ```
+
+- No authentication. Any local process that reaches the port can run tools,
+  including `execute_python`. It binds loopback only; keep it that way.
+
 ## Opening a different session
 
 Ask before discarding unsaved work. Verify the switch with `scene_snapshot()` (its `session` field) and `ping`.
@@ -108,7 +157,7 @@ Full details are in [Sessions](docs/sessions.md).
 | Goal                           | Tool                                                                       |
 | ------------------------------ | -------------------------------------------------------------------------- |
 | One-call overview              | `scene_snapshot`, `batch_call` (read-only ops in one round trip)           |
-| Tool documentation             | `help(topic)` (`help()` lists topics)                                      |
+| Tool documentation             | `help(topic)`; `docs(topic)` for AGENTS.md, skills and reference docs      |
 | Health / version               | `ping`                                                                     |
 | Session and shot details       | `scene_snapshot()` (`session` field)                                       |
 | Find animation sets and DAGs   | `scene_snapshot()`, `list_dags(filter=..., limit=...)`, `find_dag`          |
@@ -217,10 +266,18 @@ A failed bridge call may still leave SFM dead. If the bridge drops:
 
 ## Installer and runtime notes
 
-- Autoinit and the marker file `game/sfmmcp/sfm_mcp_home.txt` let the in-SFM
-  bridge find the repo.
-- Installation can use the repo directly or copy runtime files; the menu
-  exposes `Config`, `Install`, `Repair`, and `Uninstall`.
+- Distribution is the Steam Workshop addon at `game\workshop\sfm_mcp`; Steam
+  updates it in place. The repo is the development checkout, not an install
+  channel.
+- Per-user state (venv, config, connection, logs) lives in
+  `%LOCALAPPDATA%\SFM-MCP`. The installer never writes into the game folder.
+- Autostart comes from Autoinit Manager running
+  `workshop\scripts\sfm\autoinit\sfm_mcp.py`. Do not edit
+  `usermod\scripts\sfm\sfm_init.py`; enabling Autoinit Manager is its own
+  addon's setup step.
+- Unsubscribing removes the addon but keeps `%LOCALAPPDATA%\SFM-MCP`; Repair
+  distinguishes a missing addon from missing local state and never deletes
+  either one implicitly.
 - Spawned models, cameras, and lights must trigger the native Animation Set
   Editor eye-icon refresh. `ui_refresh.queued: true` means a Qt timer will
   complete it.

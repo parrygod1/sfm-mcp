@@ -7,37 +7,30 @@ Python 2.7. The MCP server itself is a separate Python 3 process.
 No engine binaries are patched. GUI automation is used where SFM has no
 script execution equivalent, such as its native Rig menu.
 
-## Quick setup
+## Install (Steam Workshop)
 
-1. Install runtime files with the cross-platform installer or SFM's
-   `Scripts > SFM MCP > Install` menu. See
-   [installation](docs/installation.md).
-2. Install Python 3.10+ dependencies:
+SFM MCP is distributed through the Steam Workshop. The addon stays in
+`game\workshop\sfm_mcp` so Steam updates reach the running code.
 
-   ```sh
-   pip install -r requirements.txt
-   ```
+1. Subscribe to **SFM MCP** and **Autoinit Manager** on the Steam Workshop.
+2. Restart Source Filmmaker.
+3. Run `Scripts > SFM MCP > Install`.
+   - Requires Python 3.10 or newer (the MCP server runs outside SFM).
+   - Creates a per-user Python environment and the client connection file.
+4. Paste the connection snippet into your MCP client.
 
-3. Start the bridge inside SFM:
+The addon starts the bridge automatically on later launches. Settings and
+logs live in `%LOCALAPPDATA%\SFM-MCP`; nothing is written into the game
+folder. See [installation](docs/installation.md).
 
-   ```python
-   execfile(r"<MCP_HOME>\sfm_bridge.py")
-   ```
-
-   Startup assets can do this automatically; see
-   [autostart](docs/sfm-autostart.md).
-
-4. Register `sfm_mcp_server.py` as a stdio MCP server in your MCP client.
-   The included `opencode.jsonc` is an example for OpenCode; the installer
-   does not edit client configs.
-
-Per-machine paths belong in `config.py` (copy from `config.example.py`) and,
-for the in-SFM bridge, the `SFM_MCP_HOME` user environment variable.
+Development from this repository is separate; see
+[development](docs/development.md).
 
 ## Basic use
 
 Once connected, ask your agent to:
 
+- read the workflow guide and skills: `docs("agents")`, `docs()`
 - check SFM state: `scene_snapshot()` (one call, includes session details) or `ping`
 - inspect a scene: `list_dags(filter="head", limit=20)`, `find_dag`, or
   `batch_call([...])` to combine several reads
@@ -70,7 +63,8 @@ tool call.
 - **Python execution** - run raw Python inside SFM when no dedicated tool fits.
   This is the riskiest option and should be a last resort.
 
-Detailed usage lives in the docs and in [`agents.md`](agents.md).
+Detailed usage lives in the docs and in [`AGENTS.md`](AGENTS.md). Agents can
+load both through the MCP server with `docs("agents")`.
 
 ## Known limitations
 
@@ -81,8 +75,9 @@ Detailed usage lives in the docs and in [`agents.md`](agents.md).
 
 ## Docs
 
-- [Agent workflow and safety rules](agents.md)
+- [Agent workflow and safety rules](AGENTS.md)
 - [Installation](docs/installation.md)
+- [Development](docs/development.md)
 - [Architecture](docs/architecture.md)
 - [SFM API notes](docs/api-notes.md)
 - [Animation](docs/animation.md)

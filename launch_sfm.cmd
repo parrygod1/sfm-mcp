@@ -29,6 +29,6 @@ start "" /D "%SFM_GAME%" "%SFM_GAME%\sfm.exe" ^
     -sfm_loadsession "%SESSION%"
 
 echo SFM launching with session: %SESSION%
-echo After it loads the bridge auto-starts (if the autostart assets
-echo are installed); otherwise use the Script Editor:
-echo   execfile(r"^<MCP_HOME^>\sfm_bridge.py")
+echo The bridge starts automatically when the SFM MCP Workshop addon and
+echo Autoinit Manager are installed; otherwise use the Script Editor:
+echo   execfile(r"^<SFM_MCP_HOME^>\sfm_bridge.py")

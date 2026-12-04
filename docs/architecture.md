@@ -1,14 +1,45 @@
 # Architecture
 
 ```
-OpenCode (agent)
-  │  MCP stdio (JSON-RPC)
-sfm_mcp_server.py        Python 3.10+, official `mcp` SDK
-  │  JSON over TCP 127.0.0.1:7250
-sfm_bridge.py            Python 2.7, runs INSIDE SFM
+MCP client (agent)
+  │  MCP JSON-RPC over stdio
+launcher.py                %LOCALAPPDATA%\SFM-MCP\bin
+  │  resolves runtime, reconciles deps
+sfm_mcp_server.py          Python 3.10+, official `mcp` SDK
+  │  line-delimited JSON over TCP 127.0.0.1:7250
+sfm_bridge.py              Python 2.7, runs INSIDE SFM
   │  direct calls, main thread only (QTimer pump)
 sfm / sfmApp / sfmUtils / vs.*   (SFM's embedded API)
 ```
+
+The wire contract is documented in the Protocol section of
+[AGENTS.md](../AGENTS.md). The bridge is not an MCP server.
+
+## Distribution model
+
+The Workshop addon is the runtime. It is never copied, so Steam updates take
+effect on the next SFM launch. Installation writes only per-user state under
+`%LOCALAPPDATA%\SFM-MCP`:
+
+```
+venv\                 Python 3 environment
+bin\launcher.py       stable MCP entry point
+config.py             machine paths
+bridge_config.json    port / autoinit
+install.json          installed version + paths
+mcp-connection.json   client snippet
+logs\                 bridge, autorun, usage, install logs
+```
+
+The game folder contains only Steam-owned files:
+
+```
+workshop\sfm_mcp\                         runtime payload
+workshop\scripts\sfm\autoinit\sfm_mcp.py  startup entry (Autoinit Manager)
+workshop\scripts\sfm\mainmenu\SFM MCP\    menu entries
+```
+
+`usermod\scripts\sfm\sfm_init.py` is not modified.
 
 ## Key design points
 
@@ -22,28 +53,34 @@ sfm / sfmApp / sfmUtils / vs.*   (SFM's embedded API)
   "bridge not reachable" message.
 - **Hot-reload.** The bridge keeps its server/timer state on
   `__builtin__`, so re-executing `sfm_bridge.py` stops the old server and
-  starts a fresh one in place — no SFM restart. The light helper is loaded
-  on demand from `tools/light_spawn.py` and cached; pass `refresh_script=True`
-  (bridge-side) to re-read it after editing.
+  starts a fresh one in place — no SFM restart. Helper modules are re-read
+  on every exec.
+- **Stable client path.** The client starts the venv Python with
+  `bin/launcher.py`, which resolves the current addon and reconciles
+  `requirements.txt`. Addon updates never require editing client config.
+- **Docs over MCP.** `docs(topic)` serves `AGENTS.md`, skills and reference
+  docs from the runtime, so installation and development share one source.
 
 ## File map
 
-| File                                | Runs on         | Purpose                                                                 |
-| ----------------------------------- | --------------- | ----------------------------------------------------------------------- |
-| `sfm_bridge.py`                     | SFM Python 2.7  | In-SFM TCP bridge and tool implementations                              |
-| `sfm_mcp_server.py`                 | Python 3.10+    | MCP stdio server, proxies to the bridge                                 |
-| `opencode.jsonc`                    | OpenCode        | Per-machine MCP registration (gitignored; see `opencode.jsonc.example`) |
-| `config.py`                         | Python 3 + docs | Per-machine paths (gitignored; see `config.example.py`)                 |
-| `requirements.txt`                  | Python 3        | `mcp>=2` SDK dependency                                                 |
-| `light_spawn.py`                    | SFM Python 2.7  | Source of truth for the light-spawn recipe, loaded by the bridge        |
-| `camera_spawn.py`                   | SFM Python 2.7  | Native-structure camera spawning with empty-session bootstrap           |
-| `model_spawn.py`                    | SFM Python 2.7  | Generic MDL creation + native model-template cloning                    |
-| `native_bootstrap.py`               | SFM Python 2.7  | Native track bootstrap and eye-icon renderer refresh                    |
-| `animation_groups.py`               | SFM Python 2.7  | Parse/validate/apply SFM's user-editable animation-group template       |
-| `animate.py`                        | SFM Python 2.7  | Generic animation keying helper, loaded by the bridge                   |
-| `sfm_startup/bridge_autorun.py`     | SFM Python 2.7  | Install asset: Autoinit Manager entry                                   |
-| `sfm_startup/sfm_init_block.py.txt` | SFM Python 2.7  | Install asset: content for the `usermod` bootstrap block                |
-| `launch_sfm.cmd`                    | Windows         | Launch SFM with the default session auto-loaded                         |
-| `tools/analyze_mdmp.py`             | Python 3        | Windows minidump triage                                                 |
+| File | Runs on | Purpose |
+|---|---|---|
+| `sfm_bridge.py` | SFM Python 2.7 | In-SFM TCP bridge and tool implementations |
+| `sfm_mcp_server.py` | Python 3.10+ | MCP stdio server, proxies to the bridge |
+| `sfm_startup/launcher.py` | Python 3 | Installed to `%LOCALAPPDATA%`; resolves runtime and deps |
+| `sfm_startup/autoinit/sfm_mcp.py` | SFM Python 2.7 | Shipped startup entry for Autoinit Manager |
+| `sfm_startup/installer_core.py` | Python 2.7 + 3 | Venv/state/connection setup, Repair, Uninstall |
+| `sfm_startup/menu/SFM MCP/` | SFM Python 2.7 | Install / Repair / Uninstall / Config dialogs |
+| `tools/package_workshop.py` | Python 3 | Builds the publishable `workshop-test/` tree |
+| `tools/light_spawn.py` | SFM Python 2.7 | Light-spawn recipe, loaded by the bridge |
+| `tools/camera_spawn.py` | SFM Python 2.7 | Native-structure camera spawning |
+| `tools/model_spawn.py` | SFM Python 2.7 | Generic MDL creation + template cloning |
+| `tools/native_bootstrap.py` | SFM Python 2.7 | Native track bootstrap and renderer refresh |
+| `tools/animation_groups.py` | SFM Python 2.7 | Animation-group templates |
+| `tools/animate.py` | SFM Python 2.7 | Generic animation keying helper |
+| `version.json` | any | Ship version, surfaced by bridge/Config |
+| `launch_sfm.cmd` | Windows | Launch SFM with a default session |
+| `tools/analyze_mdmp.py` | Python 3 | Windows minidump triage |
 
-Runtime output is written to `logs/`
+Tests under `tests/` use synthetic folders only. Packaging output is
+`workshop-test/`; runtime output is `%LOCALAPPDATA%\SFM-MCP\logs`.

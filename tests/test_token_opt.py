@@ -117,10 +117,11 @@ class TokenOptimizationTests(unittest.TestCase):
 
     def test_trimmed_tool_surface(self):
         names = set(srv.mcp.tools)
-        self.assertEqual(len(names), 34)
+        self.assertEqual(len(names), 35)
         self.assertIn("list_elements", names)
         self.assertIn("remove_element", names)
         self.assertIn("animate", names)
+        self.assertIn("docs", names)
         removed = {"key_rot", "key_pos", "key_value", "session_info",
                    "list_animation_sets", "list_models", "list_lights",
                    "list_cameras", "remove_model", "remove_light",
@@ -178,9 +179,24 @@ class TokenOptimizationTests(unittest.TestCase):
         self.assertEqual(result, {"selected": 2})
 
     def test_instructions_are_short_and_point_to_help(self):
-        self.assertLess(len(srv.INSTRUCTIONS), 700)
+        self.assertLess(len(srv.INSTRUCTIONS), 800)
         self.assertIn("help(topic)", srv.INSTRUCTIONS)
         self.assertIn("scene_snapshot()", srv.INSTRUCTIONS)
+        self.assertIn('docs("agents")', srv.INSTRUCTIONS)
+
+    def test_docs_serves_agents_skills_and_reference(self):
+        topics = json.loads(srv.docs())["topics"]
+        self.assertIn("agents", topics)
+        self.assertIn("skills", topics)
+        self.assertIn("skill:sfm-animation", topics)
+        self.assertIn("doc:animation", topics)
+        self.assertIn("Agent workflow", srv.docs("agents"))
+        self.assertIn("sfm-animation", srv.docs("skills"))
+        self.assertIn("Animation", srv.docs("skill:sfm-animation"))
+        self.assertIn("Animation", srv.docs("doc:animation"))
+        self.assertTrue(srv.docs("skill:nope").startswith("ERROR:"))
+        self.assertTrue(srv.docs("doc:../secret").startswith("ERROR:"))
+        self.assertTrue(srv.docs("nope").startswith("ERROR:"))
 
 
 if __name__ == "__main__":

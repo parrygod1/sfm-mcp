@@ -88,8 +88,23 @@ POLL_MS = 20            # QTimer interval that pumps the work queue
 REQUEST_TIMEOUT = 120.0  # seconds a socket thread waits for the main thread
 
 
+def _state_dir():
+    """Per-user state folder (never the Steam-managed addon folder)."""
+    path = os.environ.get("SFM_MCP_STATE_DIR", "")
+    if path:
+        return path
+    base = os.environ.get("LOCALAPPDATA", "")
+    if not base:
+        base = os.path.expanduser(os.path.join("~", ".local", "share"))
+    return os.path.join(base, "SFM-MCP")
+
+
 def _bridge_config_path():
-    return os.path.join(os.getcwd(), "sfmmcp", "bridge_config.json")
+    path = os.path.join(_state_dir(), "bridge_config.json")
+    legacy = os.path.join(os.getcwd(), "sfmmcp", "bridge_config.json")
+    if not os.path.isfile(path) and os.path.isfile(legacy):
+        return legacy  # one-time read of a pre-Workshop install
+    return path
 
 
 def _load_bridge_config():
@@ -118,17 +133,18 @@ except Exception:
 
 
 def _find_home():
-    """Locate this repo (machine-agnostic bootstrap, no __file__ under
-    execfile in Py2).
+    """Locate the runtime (no __file__ under execfile in Py2).
 
-    1. SFM_MCP_HOME environment variable (set once per machine).
-    2. Marker file game/sfmmcp/sfm_mcp_home.txt (written by the autorun
-       asset - the game folder is the cwd inside SFM).
-    3. Give up with instructions.
+    1. SFM_MCP_HOME environment variable (development checkout).
+    2. game/workshop/sfm_mcp (Steam-managed Workshop addon).
+    3. Legacy marker game/sfmmcp/sfm_mcp_home.txt (pre-Workshop installs).
     """
     h = os.environ.get("SFM_MCP_HOME", "")
-    if h and os.path.isdir(h):
+    if h and os.path.isfile(os.path.join(h, "sfm_bridge.py")):
         return h
+    addon = os.path.join(os.getcwd(), "workshop", "sfm_mcp")
+    if os.path.isfile(os.path.join(addon, "sfm_bridge.py")):
+        return addon
     try:
         marker = os.path.join(os.getcwd(), "sfmmcp", "sfm_mcp_home.txt")
         if os.path.isfile(marker):
@@ -138,14 +154,23 @@ def _find_home():
     except Exception:
         pass
     raise RuntimeError(
-        "sfm-mcp: cannot locate the repo home. Set the SFM_MCP_HOME "
-        "environment variable to the repo folder (the one containing "
-        "sfm_bridge.py), or install the autorun asset which writes "
-        "game/sfmmcp/sfm_mcp_home.txt")
+        "sfm-mcp: cannot locate the runtime. Install/subscribe to the SFM "
+        "MCP Workshop addon, or set SFM_MCP_HOME to a development checkout.")
 
 
 MCP_HOME = _find_home()
-LOG_PATH = os.path.join(MCP_HOME, "logs", "bridge.log")
+LOG_PATH = os.path.join(_state_dir(), "logs", "bridge.log")
+
+
+def _bridge_version():
+    try:
+        with open(os.path.join(MCP_HOME, "version.json"), "r") as handle:
+            return str(json.load(handle).get("version", ""))
+    except Exception:
+        return ""
+
+
+VERSION = _bridge_version()
 
 
 def _blog(msg):
@@ -2191,6 +2216,7 @@ def _status():
         "port": int(PORT),
         "autoinit": bool(_load_bridge_config().get("autoinit", True)),
         "poll_ms": POLL_MS,
+        "version": VERSION,
     }
 
 
@@ -2249,8 +2275,8 @@ def _set_autoinit(enabled):
 def _start():
     global _TIMER, _SERVER
 
-    _blog("start: invoked (active=%s)" %
-          getattr(__builtin__, "_SFM_MCP_ACTIVE", False))
+    _blog("start: invoked (active=%s, version=%s)" %
+          (getattr(__builtin__, "_SFM_MCP_ACTIVE", False), VERSION))
     if getattr(__builtin__, "_SFM_MCP_ACTIVE", False):
         # v0.1.1 hot-reload: stop the previous instance, keep going.
         try:

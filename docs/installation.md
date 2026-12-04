@@ -1,182 +1,89 @@
 # Installation
 
-SFM MCP has two distribution methods. Both install the same bridge and expose
-the same four SFM menu scripts. Installation is MCP-client agnostic:
-it generates a standard stdio connection description and never edits global
-OpenCode, Claude, Cursor, or other client configuration.
+SFM MCP is installed from the Steam Workshop. There is no repository
+installer: the addon is the runtime, and Steam keeps it up to date.
 
-## Repo download
+## Prerequisites
 
-Requirements:
+- Source Filmmaker (Steam).
+- **Python 3.10 or newer** on the machine. SFM runs Python 2.7 internally;
+  the MCP server is a separate Python 3 process.
+- The **Autoinit Manager** Workshop addon (KiwifruitDev). SFM MCP uses it to
+  start the bridge when SFM launches. Without it, use
+  `Scripts > SFM MCP > Config > Run` after each launch.
 
-- Python 3.10 or newer
-- Source Filmmaker installed through Steam
+## Steps
 
-Run:
+1. Subscribe to **SFM MCP** and **Autoinit Manager** on the Steam Workshop.
+2. Restart Source Filmmaker so Steam mounts the addon.
+3. Run `Scripts > SFM MCP > Install`.
+   - If Python 3.10+ is missing, the dialog explains what to install before
+     anything is written.
+   - If Autoinit Manager is missing, the dialog offers its Workshop page.
+   - The installer creates the per-user environment, writes the settings,
+     and copies the client connection snippet to the clipboard.
+4. Add the snippet to your MCP client (or point the client at
+   `%LOCALAPPDATA%\SFM-MCP\mcp-connection.json`).
+5. Restart SFM once more. The bridge starts automatically from then on.
 
-```powershell
-py -3 -m pip install -r requirements.txt
-py -3 install.py
-```
+## What gets downloaded
 
-On Linux/macOS, use `python3` instead of `py -3`.
-
-The installer detects common Steam library locations. If it cannot find SFM,
-it asks for the SourceFilmmaker `game` folder. It then asks where the MCP
-runtime files should live:
-
-```text
-SFM folder [D:\Games\Steam\steamapps\common\SourceFilmmaker\game]:
-MCP files folder [C:\Users\...\AppData\Local\SFM-MCP\repo]:
-```
-
-Press Enter to accept a detected/default path or enter another absolute path.
-
-Non-interactive example:
-
-```powershell
-py -3 install.py --yes --sfm-dir "D:\Games\Steam\steamapps\common\SourceFilmmaker\game" --mcp-dir "D:\SFM-MCP"
-```
-
-To keep the cloned repo itself as the runtime instead of copying it:
-
-```powershell
-py -3 install.py --in-place --sfm-dir "<SFM game folder>"
-```
-
-The repo installer performs the complete installation immediately. SFM does
-not need to be open, and no Script Editor action is required.
-
-### What repo install changes
-
-1. Copies the runtime to `--mcp-dir`, or uses the repo with `--in-place`.
-2. Writes `<game>\sfmmcp\sfm_mcp_home.txt`.
-3. Adds a marked bridge-start block to
-   `<game>\usermod\scripts\sfm\sfm_init.py`.
-4. Installs exactly four menu scripts under
-   `<game>\workshop\scripts\sfm\mainmenu\SFM MCP\`, which SFM discovers in
-   **Scripts > SFM MCP**.
-5. Generates/repairs `config.py` in the runtime.
-6. Writes `mcp-connection.json` and `mcp-command.txt` under `<game>\sfmmcp`
-   and in the runtime root.
-
-Restart SFM after installation if it was already running.
-
-## Steam Workshop
-
-The Workshop package contains:
-
-```text
-<addon>/
-  scripts/sfm/mainmenu/SFM MCP/{Install,Repair,Uninstall,Config}.py
-  sfm_mcp/
-    sfm_bridge.py
-    sfm_mcp_server.py
-    tools/
-    sfm_startup/
-```
-
-After subscribing and restarting SFM, run:
-
-```text
-Scripts > SFM MCP > Install
-```
-
-The installer asks for the runtime location. The default is a stable per-user
-folder, not the Steam Workshop directory:
-
-- Windows: `%LOCALAPPDATA%\SFM-MCP\workshop`
-- macOS: `~/Library/Application Support/SFM-MCP/workshop`
-- Linux: `~/.local/share/SFM-MCP/workshop`
-
-The bundle is copied there, the startup hook and local menu scripts are
-installed, and the same generic MCP connection files are generated. Rerun
-**Install** after a Workshop update to refresh the copied runtime.
-
-## SFM maintenance menu
-
-Every installed setup has exactly these entries:
-
-| Entry | Purpose |
+| Source | Content |
 |---|---|
-| **Install** | Install or reinstall from the remembered repo/Workshop source |
-| **Repair** | Recreate missing marker/startup/menu/config files; refresh Workshop runtime |
-| **Uninstall** | Disable the bridge and remove the startup marker |
-| **Config** | Show status, edit port, Run/Restart/Stop, toggle autoinit |
+| Steam Workshop | The SFM MCP addon: bridge, MCP server, `tools/`, docs, agent files, menu scripts, autoinit entry, `requirements.txt`, `version.json` |
+| Steam Workshop | Autoinit Manager (one-time) |
+| PyPI | `mcp` and its dependencies, into the per-user venv (one-time) |
 
-Uninstall deliberately keeps the runtime, state, and four menu scripts so
-**Repair** remains available. It never modifies an MCP client's configuration.
+## What gets written where
 
-## Config menu
+The game folder stays Steam-owned; the installer writes nothing there.
 
-`Scripts > SFM MCP > Config` reads and writes
-`<game>\sfmmcp\bridge_config.json`:
+| Path | Owner | Content |
+|---|---|---|
+| `game\workshop\sfm_mcp\` | Steam | Runtime code, tools, docs, `agent/` |
+| `game\workshop\scripts\sfm\autoinit\sfm_mcp.py` | Steam | Startup entry executed by Autoinit Manager |
+| `game\workshop\scripts\sfm\mainmenu\SFM MCP\` | Steam | Install / Repair / Uninstall / Config |
+| `%LOCALAPPDATA%\SFM-MCP\venv\` | installer | Python 3 environment |
+| `%LOCALAPPDATA%\SFM-MCP\bin\launcher.py` | installer | Stable MCP entry point |
+| `%LOCALAPPDATA%\SFM-MCP\config.py` | installer | SFM paths, default session |
+| `%LOCALAPPDATA%\SFM-MCP\bridge_config.json` | installer | Port and autoinit flag |
+| `%LOCALAPPDATA%\SFM-MCP\install.json` | installer | Installed version and paths |
+| `%LOCALAPPDATA%\SFM-MCP\mcp-connection.json` | installer | Client snippet |
+| `%LOCALAPPDATA%\SFM-MCP\logs\` | runtime | Bridge, autorun, usage and install logs |
 
-```json
-{
-  "autoinit": true,
-  "port": 7250
-}
-```
+## Updates
 
-- **Run** starts the bridge if stopped.
-- **Restart** stops and starts it, applying a changed port.
-- **Stop** closes the listener and pump timer.
-- **Autoinit** controls whether the marked `sfm_init.py` block starts the
-  bridge on the next SFM launch.
-- The Python 3 MCP server reads the port file before each connection, so no
-  client restart is required after a port change.
-To remove everything, delete the chosen runtime folder and the local
-`usermod\scripts\sfm\SFM MCP` folder manually.
+Steam updates the addon in place. The next SFM launch runs the new bridge,
+and the launcher reconciles Python dependencies from the addon's
+`requirements.txt` the next time the MCP server starts. No reinstall step is
+needed.
 
-## Connecting any MCP client
+## Repair, unsubscribe and uninstall
 
-The installer writes a client-neutral description:
+These are three different things:
 
-```json
-{
-  "mcpServers": {
-    "sfm": {
-      "command": "C:\\Path\\To\\python.exe",
-      "args": [
-        "C:\\Users\\...\\SFM-MCP\\repo\\sfm_mcp_server.py"
-      ]
-    }
-  }
-}
-```
+- **Unsubscribe (Steam):** removes the addon from the game folder. It does
+  **not** touch `%LOCALAPPDATA%\SFM-MCP`, so your settings, venv and
+  connection survive.
+- **Repair:** checks the addon and local state. If the addon is missing
+  (unsubscribed), it reports that and keeps your settings; resubscribe,
+  restart SFM, and run Repair. If the addon is present but the venv,
+  config or connection was removed, Repair recreates them without touching
+  the addon.
+- **Uninstall (menu):** disables autostart only. The addon and settings stay.
+  The dialog optionally offers to delete the local settings and venv.
 
-Point the MCP client at `mcp-connection.json`, or copy its `sfm` entry into the
-client's own configuration. No client-specific installer is required.
+There is no file to clean up in the game folder after unsubscribing.
 
-## Runtime location
+## Troubleshooting
 
-Runtime location can be supplied three ways, in priority order:
+| Symptom | Check |
+|---|---|
+| No `Scripts > SFM MCP` menu | The addon is not mounted: subscribe, restart SFM |
+| Bridge not reachable | `Scripts > SFM MCP > Config` shows Running/Stopped; click Run |
+| Autostart does not happen | Autoinit Manager missing or disabled in its own UI |
+| Client cannot start the server | Python 3.10+ missing, or the venv was deleted; run Repair |
+| Wrong port | Config dialog, then Restart; client snippet needs no port |
 
-1. `--mcp-dir` on the repo installer
-2. `SFM_MCP_DIR` environment variable
-3. The interactive prompt/default per-user folder
-
-The chosen path is stored in `<game>\sfmmcp\install_state.json`. Repair uses
-that path. The runtime folder must be empty or previously installer-owned;
-the installer refuses to overwrite an unrelated non-empty directory.
-
-## Revertible installer test
-
-Run:
-
-```powershell
-py -3 -m unittest tests.test_install
-```
-
-The test:
-
-- Creates a fake SFM folder and temporary runtime under `tests/` using only
-  synthetic code/config files—no game or Workshop assets are copied.
-- Runs the real repo installer against those temporary paths.
-- Verifies marker, startup hook, menu scripts, config, and MCP connection.
-- Exercises Workshop copy, Repair, and Uninstall.
-- Confirms the current workspace remains the unchanged source.
-- Removes all temporary test files in `tearDown`.
-
-It does not launch SFM, touch the real game folder, or save any session.
+The bridge is **not** an MCP server; see the protocol section in
+[AGENTS.md](../AGENTS.md). Do not point an MCP client at the bridge port.

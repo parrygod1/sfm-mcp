@@ -2,9 +2,9 @@
 __pycache__/
 *.py[cod]
 
-# Per-machine configuration
-config.py
-opencode.jsonc
+# Per-machine configuration (repo root only; menu Config.py is a shipped file)
+/config.py
+/opencode.jsonc
 
 # Runtime output
 logs/
@@ -20,3 +20,4 @@ tmp/
 *.dmp
 /shots
 /tools/ghidra
+/workshop-test

@@ -23,8 +23,7 @@ relative estimates, not billing figures.
   reads for 45 s, invalidated by any write.
 - `animate` / `animate_batch` accept `verify=true`, which samples logged
   values at the anchor frames inside the same call.
-- **Redundancy trim (v0.3):** 46 → 35 advertised tools (34 after the later
-  screenshot tool was removed). Removed
+- **Redundancy trim (v0.3):** 46 → 35 advertised tools (screenshot removed, docs added; 35 total). Removed
   `animate_rot` / `animate_pos` / `animate_value` and `key_rot` / `key_pos` /
   `key_value` (all replaced by `animate(op="rot"|"pos"|"value",
   anchors=...)`; a single anchor is a single-frame key),
@@ -41,11 +40,10 @@ relative estimates, not billing figures.
   `execfile(r"<MCP_HOME>\sfm_bridge.py")` in SFM. The bridge now clears its
   cached `tools/*.py` namespaces on every exec so helper signature changes
   (e.g. `audit_anim`, `read_value`) take effect immediately.
-- Reload gotcha: the bridge reads `sfmmcp/bridge_config.json` relative to
-  SFM's current working directory. If you reload from a deferred
-  `execute_python` callback and the cwd is not the game folder, it falls
-  back to the default port 7250. Use the Script Editor, or `os.chdir()` to
-  the game folder around the `execfile` call.
+- Reload gotcha (v0.3, fixed in v0.5): the bridge then read
+  `sfmmcp/bridge_config.json` relative to SFM's current working directory.
+  It now reads `%LOCALAPPDATA%\SFM-MCP\bridge_config.json`, so the cwd no
+  longer affects the port.
 
 ---
 
@@ -55,7 +53,7 @@ relative estimates, not billing figures.
 
 ```
 agent (OpenCode / any MCP client)
-  │  MCP stdio, JSON-RPC, 34 tool definitions + server INSTRUCTIONS
+  │  MCP stdio, JSON-RPC, 35 tool definitions + server INSTRUCTIONS
 sfm_mcp_server.py        Python 3.10+, mcp>=2 SDK
   │  JSON-over-TCP, one long-lived socket (v0.2), 127.0.0.1:<port>
 sfm_bridge.py            Python 2.7 INSIDE SFM; QTimer pump runs every tool
@@ -74,7 +72,7 @@ does not use that capability today.
 ### 1.2 Original tool inventory (46 tools, before the trim)
 
 This section describes the pre-optimization surface for context. The current
-34-tool surface is summarized in "What landed" above.
+35-tool surface is summarized in "What landed" above.
 
 | Group | Tools | Count |
 |---|---|---|

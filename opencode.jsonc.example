@@ -4,7 +4,10 @@
     "servers": {
       "sfm": {
         "type": "local",
-        "command": ["python", "<MCP_HOME>/sfm_mcp_server.py"],
+        "command": [
+          "C:/Users/<you>/AppData/Local/SFM-MCP/venv/Scripts/python.exe",
+          "C:/Users/<you>/AppData/Local/SFM-MCP/bin/launcher.py"
+        ],
         "timeout": {
           "startup": 45000
         }
