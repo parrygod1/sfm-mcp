@@ -31,7 +31,7 @@ Proven recipe (2026-11-29, head shake + arm waves + ball bounce):
 
 Forbidden APIs (crash or silent corruption when called headlessly):
 log.GetKeyCurveType / log.IsUsingCurveTypes (SFM crash, see
-docs/crash-forensics.md crash #5), log.InsertKey with curve-type arg
+dev/crash-forensics.md crash #5), log.InsertKey with curve-type arg
 (mismatched values), log.GetKeyValue(int) (index/time arg mismatch),
 log.RemoveBookmark (silently no-ops).
 """

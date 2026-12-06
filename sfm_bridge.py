@@ -580,7 +580,7 @@ def t_select(names, anim_set=None, clear_first=True):
 
     Live-tested: SelectDag on transform CONTROLS is safe. SelectDag on raw
     bone dags + sfm.GetPosition() is a crash suspect (see
-    docs/crash-forensics.md) - prefer control names.
+    dev/crash-forensics.md) - prefer control names.
     """
     target = _resolve_anim_set(anim_set)
     if isinstance(names, basestring):
@@ -639,7 +639,7 @@ def t_get_transform(name, anim_set=None):
     v0.1.1: reads attribute data only (valuePosition/valueOrientation).
     World-space reads are unavailable: CDmAnimUtils rejects cross-module
     SWIG wrappers, and selection-based sfm.GetPosition() is a crash
-    suspect (docs/crash-forensics.md). Bone dags may return nulls.
+    suspect (dev/crash-forensics.md). Bone dags may return nulls.
     """
     target = _resolve_anim_set(anim_set)
     el, kind = _find_element_by_name(target, name)
@@ -1714,37 +1714,6 @@ def t_list_models():
 
 
 # ---------------------------------------------------------------------------
-# Native Animation Set Editor rig menu (GUI-driven; MCP approval required
-# because it takes control of the mouse)
-# ---------------------------------------------------------------------------
-ANIM_SET_SELECT_SCRIPT = os.path.join(MCP_HOME, "tools",
-                                      "animation_set_select.py")
-
-
-def _anim_set_select_ns(refresh_script=False):
-    ns = getattr(__builtin__, "_SFM_MCP_ANIM_SET_SELECT_NS", None)
-    if ns is None or refresh_script:
-        ns = {"__name__": "sfm_mcp_anim_set_select",
-              "__file__": ANIM_SET_SELECT_SCRIPT}
-        execfile(ANIM_SET_SELECT_SCRIPT, ns)
-        _bb_set("_SFM_MCP_ANIM_SET_SELECT_NS", ns)
-    return ns
-
-
-def t_apply_native_rig(anim_set, rig_script="rig_biped_simple",
-                       wait_ms=2500, refresh_script=False):
-    """Apply SFM's native Rig menu. Takes control of the mouse; verify with
-    list_dags()."""
-    return _anim_set_select_ns(refresh_script)["apply_native_rig"](
-        str(anim_set), str(rig_script), int(wait_ms))
-
-
-def t_anim_set_select_status():
-    """Status of a deferred native Animation Set Editor operation."""
-    return _anim_set_select_ns()["pending_status"]()
-
-
-# ---------------------------------------------------------------------------
 # Generic animation keying (session-specific helper, loaded on demand)
 # ---------------------------------------------------------------------------
 ANIMATE_SCRIPT = os.path.join(MCP_HOME, "tools", "animate.py")
@@ -2050,8 +2019,7 @@ _BATCH_READ_TOOLS = frozenset((
     "ping", "session_info", "list_animation_sets", "list_dags", "find_dag",
     "get_selection", "get_transform", "get_flex", "list_lights",
     "list_cameras", "list_models", "list_elements", "read_rot", "read_pos",
-    "audit_anim",
-    "anim_set_select_status", "material_ops", "bodygroup_ops",
+    "audit_anim", "material_ops", "bodygroup_ops",
 ))
 
 
@@ -2318,8 +2286,6 @@ TOOL_TABLE = {
     "create_model": t_create_model,
     "remove_model": t_remove_model,
     "list_models": t_list_models,
-    "apply_native_rig": t_apply_native_rig,
-    "anim_set_select_status": t_anim_set_select_status,
     "animate_rot": t_animate_rot,
     "animate_pos": t_animate_pos,
     "animate_value": t_animate_value,
@@ -2629,7 +2595,7 @@ _bb_set("_SFM_MCP_CONTROL", {
 # by an older bridge instance.
 for _helper_ns in ("_SFM_MCP_MATERIAL_OPS_NS", "_SFM_MCP_LIGHT_SPAWN_NS",
                    "_SFM_MCP_CAMERA_SPAWN_NS", "_SFM_MCP_MODEL_SPAWN_NS",
-                   "_SFM_MCP_ANIM_SET_SELECT_NS", "_SFM_MCP_ANIMATE_NS"):
+                   "_SFM_MCP_ANIMATE_NS"):
     _bb_set(_helper_ns, None)
 
 try:

@@ -14,7 +14,9 @@ import unittest
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)
+sys.path.insert(0, os.path.join(REPO, "tools"))
 from sfm_startup import installer_core as core  # noqa: E402
+import package_workshop  # noqa: E402
 
 
 class PackageTest(unittest.TestCase):
@@ -47,6 +49,7 @@ class PackageTest(unittest.TestCase):
             "sfm_mcp/sfm_startup/launcher.py",
             "sfm_mcp/tools/animate.py",
             "sfm_mcp/docs/installation.md",
+            "sfm_mcp/docs/constraints-and-ik.md",
             "sfm_mcp/AGENTS.md",
             "scripts/sfm/autoinit/sfm_mcp.py",
             "scripts/sfm/mainmenu/SFM MCP/Install.py",
@@ -85,6 +88,43 @@ class PackageTest(unittest.TestCase):
                                  name)
                 self.assertNotEqual(name, "config.py",
                                     "machine config must not ship")
+
+    def test_default_output_is_artifacts(self):
+        self.assertTrue(package_workshop.DEFAULT_OUT.endswith("artifacts"))
+        self.assertEqual(package_workshop.DEFAULT_OUT,
+                         os.path.join(REPO, "artifacts"))
+
+    def test_package_excludes_development_material(self):
+        self._build()
+        for relative in ("sfm_mcp/dev",
+                         "sfm_mcp/docs/crash-forensics.md",
+                         "sfm_mcp/tools/analyze_mdmp.py",
+                         "sfm_mcp/tools/animation_set_select.py"):
+            self.assertFalse(os.path.exists(os.path.join(
+                self.out, *relative.split("/"))), relative)
+        skills = os.path.join(self.out, "sfm_mcp", "agent", "skills")
+        names = set(os.listdir(skills))
+        self.assertIn("sfm-fatal-patterns", names)
+        self.assertNotIn("sfm-crash-triage", names)
+        self.assertNotIn("sfm-create-rig", names)
+
+    def test_package_has_no_mouse_tools(self):
+        self._build()
+        with open(os.path.join(self.out, "sfm_mcp", "sfm_bridge.py"),
+                  encoding="utf-8") as handle:
+            bridge = handle.read()
+        with open(os.path.join(self.out, "sfm_mcp", "sfm_mcp_server.py"),
+                  encoding="utf-8") as handle:
+            server = handle.read()
+        for marker in ("t_apply_native_rig", "t_anim_set_select_status",
+                       "animation_set_select"):
+            self.assertNotIn(marker, bridge)
+        for marker in ("apply_native_rig", "anim_set_select_status"):
+            self.assertNotIn(marker, server)
+        with open(os.path.join(self.out, "sfm_mcp", "docs",
+                               "constraints-and-ik.md"),
+                  encoding="utf-8") as handle:
+            self.assertNotIn("mouse", handle.read().lower())
 
     def test_package_rebuild_is_clean(self):
         self._build()

@@ -23,7 +23,6 @@ import threading
 import time
 
 from mcp.server.mcpserver import MCPServer
-from mcp.types import ToolAnnotations
 
 # Per-machine values live in %LOCALAPPDATA%\SFM-MCP\config.py (Workshop
 # install) or config.py next to this file (development checkout).
@@ -173,7 +172,7 @@ def _runtime_version():
         return "0.0.0"
 
 
-INSTRUCTIONS = """Source Filmmaker control bridge (38 tools).
+INSTRUCTIONS = """Source Filmmaker control bridge (36 tools).
 
 Prerequisites: SFM running with a session open and the bridge active
 (auto-started by the Workshop addon, or execfile(r"<MCP_HOME>\\sfm_bridge.py")).
@@ -199,7 +198,6 @@ the movie, not the shot.
 Docs: `docs()` lists topics; read a skill only for the task at hand
 (`docs("skill:<id>")`). You do not need `docs("agents")` before scene
 work. `help(topic)` documents one tool. Safety rules: AGENTS.md.
-`apply_native_rig` takes control of the mouse and needs approval.
 """
 
 
@@ -393,8 +391,6 @@ _SHORT = {
     "spawn_model": "Clone a UI-created model template into a new model.",
     "create_model": "Create any MDL generically; no template or UI factory calls.",
     "remove_element": "Remove a model, light or camera by kind and name.",
-    "apply_native_rig": "Apply SFM's native rig menu. Takes the mouse; needs approval.",
-    "anim_set_select_status": "Status of a deferred native Animation Set Editor action.",
     "animate": "Key rot/pos/value. op=rot|pos|value; anchors='frame:v...; ...'.",
     "read_rot": "Read logged orientation at a frame as Euler degrees.",
     "read_pos": "Read logged position at a frame.",
@@ -483,7 +479,7 @@ def select(names: list[str], anim_set: str = "",
            clear_first: bool = True) -> str:
     """Select control/dag elements by name. clear_first replaces the
     selection. Prefer transform controls over raw bone dags (crash-safety,
-    see docs/crash-forensics.md)."""
+    see dev/crash-forensics.md)."""
     return _call_str("select", names=names, anim_set=anim_set or None,
                      clear_first=clear_first)
 
@@ -498,7 +494,7 @@ def get_selection() -> str:
 def get_transform(name: str, anim_set: str = "") -> str:
     """Read LOCAL position/orientation of a named control/dag from DME
     attribute data (safe path; world-space reads are currently
-    unavailable - see docs/crash-forensics.md)."""
+    unavailable - see dev/crash-forensics.md)."""
     return _call_str("get_transform", name=name, anim_set=anim_set or None)
 
 
@@ -888,33 +884,6 @@ def scene_snapshot(filter: str = "", limit: int = 20,
     """
     return _call_str("scene_snapshot", filter=filter, limit=limit,
                      detail=detail)
-
-
-# Requires approval: this tool takes control of the mouse. Details in docs.
-@mcp.tool(
-    title="Apply a native SFM rig",
-    description=(
-        "Apply SFM's native Rig menu to an animation set. Requires approval "
-        "because it takes control of the mouse."
-    ),
-    annotations=ToolAnnotations(
-        title="Native SFM rig (GUI menu)",
-        readOnlyHint=False,
-        destructiveHint=True,
-        idempotentHint=False,
-        openWorldHint=True,
-    ),
-)
-def apply_native_rig(anim_set: str, rig_script: str = "rig_biped_simple",
-                     wait_ms: int = 2500) -> str:
-    return _call_str("apply_native_rig", anim_set=anim_set,
-                     rig_script=rig_script, wait_ms=wait_ms)
-
-
-@_tool()
-def anim_set_select_status() -> str:
-    """Read-only status of a deferred native Animation Set Editor action."""
-    return _call_str("anim_set_select_status")
 
 
 @_tool()

@@ -71,13 +71,13 @@ touch the real game directory, Workshop, or `%LOCALAPPDATA%`.
 ## Package and publish
 
 ```powershell
-py -3 tools/package_workshop.py --out workshop-test
+py -3 tools/package_workshop.py
 ```
 
-This builds the exact Workshop addon tree:
+This writes the exact Workshop addon tree to `artifacts/` by default:
 
 ```text
-workshop-test/
+artifacts/
   scripts/sfm/autoinit/sfm_mcp.py
   scripts/sfm/mainmenu/SFM MCP/{Install,Repair,Uninstall,Config}.py
   sfm_mcp/
@@ -91,7 +91,8 @@ workshop-test/
 
 Publish that folder through SFM's Steam Workshop dialog. Bump `version.json`
 before publishing; the bridge logs the version and `Scripts > SFM MCP >
-Config` shows the running one.
+Config` shows the running one. `dev/` (crash notes, minidump analyzer) is
+not part of the artifact.
 
 ## Update loop
 
@@ -99,7 +100,7 @@ Config` shows the running one.
 2. `execfile` the bridge in SFM (immediate) and/or restart the MCP server.
 3. Run the tests.
 4. Commit and push.
-5. Bump `version.json`, rebuild `workshop-test`, publish.
+5. Bump `version.json`, rebuild `artifacts`, publish.
 
 The bridge reads its config and writes its logs under
 `%LOCALAPPDATA%\SFM-MCP` in both the dev and Workshop setups. Set

@@ -95,7 +95,7 @@ keyframes — this cost a whole debugging session to isolate.
 - **Forbidden APIs** (crash or silent corruption when called headlessly):
   `log.GetKeyCurveType()` / `log.IsUsingCurveTypes()` (SFM crash,
   `ifm.dll+0x507901`, near-null read — see
-  [crash-forensics](crash-forensics.md)), `log.InsertKey(t, v, 3)`
+  `dev/crash-forensics.md`), `log.InsertKey(t, v, 3)`
   (wrote mismatched values), `log.GetKeyValue(int)` (index vs time arg
   mismatch), `log.RemoveBookmark(t, c)` (silently no-ops).
 

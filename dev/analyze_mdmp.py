@@ -2,7 +2,7 @@
 analyze_mdmp.py - Windows minidump triage for SFM (32-bit x86) crashes.
 
 Usage:
-    python tools/analyze_mdmp.py <dump.mdmp> [--modules]
+    python dev/analyze_mdmp.py <dump.mdmp> [--modules]
 
 Parses only; never executes the dumped process. Prints:
   * exception code/address (AV target interpreted) + faulting module+RVA

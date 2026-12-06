@@ -20,4 +20,4 @@ tmp/
 *.dmp
 /shots
 /tools/ghidra
-/workshop-test
+/artifacts

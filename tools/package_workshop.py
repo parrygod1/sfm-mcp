@@ -15,7 +15,7 @@ Output is exactly what gets published:
 
 The repo itself is never modified. Run from the repo root:
 
-    py -3 tools/package_workshop.py            # writes workshop-test/
+    py -3 tools/package_workshop.py            # writes artifacts/
     py -3 tools/package_workshop.py --out build/workshop
 """
 
@@ -26,12 +26,13 @@ import shutil
 import sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DEFAULT_OUT = os.path.join(REPO, "artifacts")
 
 RUNTIME_FILES = ("sfm_bridge.py", "sfm_mcp_server.py", "requirements.txt",
                  "version.json")
 RUNTIME_DIRS = ("docs",)
-TOOL_EXCLUDE = {"analyze_mdmp.py", "list_sfm_windows.py",
-                "minimize_sfm_windows.py", "package_workshop.py"}
+TOOL_EXCLUDE = {"list_sfm_windows.py", "minimize_sfm_windows.py",
+                "package_workshop.py"}
 STARTUP_FILES = ("installer_core.py", "launcher.py")
 SKIP_DIRS = {"__pycache__", ".git", "ghidra", "tests", "logs", "shots",
              "tmp", ".tmp", ".ghidra-home"}
@@ -147,8 +148,8 @@ def _validate(out):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Build the SFM MCP Workshop addon")
-    parser.add_argument("--out", default=os.path.join(REPO, "workshop-test"),
-                        help="output folder (default: workshop-test)")
+    parser.add_argument("--out", default=DEFAULT_OUT,
+                        help="output folder (default: artifacts)")
     args = parser.parse_args(argv)
     out = build(args.out)
     version = json.load(open(os.path.join(REPO, "version.json"),

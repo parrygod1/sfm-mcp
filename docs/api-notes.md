@@ -112,5 +112,5 @@ Consequences in the tools:
 
 `SetTimelineMode` from the bridge and raw selection-based engine queries
 crashed SFM during probing. Full dump analysis and mitigation rules are in
-[crash-forensics.md](crash-forensics.md). Credits for the workshop sources
+`dev/crash-forensics.md` (development-only). Credits for the workshop sources
 used to derive these idioms are in [`CREDITS.md`](../CREDITS.md).

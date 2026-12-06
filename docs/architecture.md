@@ -71,7 +71,7 @@ workshop\scripts\sfm\mainmenu\SFM MCP\    menu entries
 | `sfm_startup/autoinit/sfm_mcp.py` | SFM Python 2.7 | Shipped startup entry for Autoinit Manager |
 | `sfm_startup/installer_core.py` | Python 2.7 + 3 | Venv/state/connection setup, Repair, Uninstall |
 | `sfm_startup/menu/SFM MCP/` | SFM Python 2.7 | Install / Repair / Uninstall / Config dialogs |
-| `tools/package_workshop.py` | Python 3 | Builds the publishable `workshop-test/` tree |
+| `tools/package_workshop.py` | Python 3 | Builds the publishable `artifacts/` tree |
 | `tools/light_spawn.py` | SFM Python 2.7 | Light-spawn recipe, loaded by the bridge |
 | `tools/camera_spawn.py` | SFM Python 2.7 | Native-structure camera spawning |
 | `tools/model_spawn.py` | SFM Python 2.7 | Generic MDL creation + template cloning |
@@ -80,7 +80,7 @@ workshop\scripts\sfm\mainmenu\SFM MCP\    menu entries
 | `tools/animate.py` | SFM Python 2.7 | Generic animation keying helper |
 | `version.json` | any | Ship version, surfaced by bridge/Config |
 | `launch_sfm.cmd` | Windows | Launch SFM with a default session |
-| `tools/analyze_mdmp.py` | Python 3 | Windows minidump triage |
 
-Tests under `tests/` use synthetic folders only. Packaging output is
-`workshop-test/`; runtime output is `%LOCALAPPDATA%\SFM-MCP\logs`.
+`dev/` holds development-only material (crash notes, minidump analyzer) and
+is never packaged. Tests under `tests/` use synthetic folders only. Packaging
+output is `artifacts/`; runtime output is `%LOCALAPPDATA%\SFM-MCP\logs`.

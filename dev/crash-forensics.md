@@ -22,12 +22,12 @@ command), then wait: a first-time map load can take tens of seconds before
 
 ## Triage tool
 
-`tools/analyze_mdmp.py` (Python 3) extracts exception facts, faulting
+`analyze_mdmp.py` (Python 3) extracts exception facts, faulting
 module + RVA, registers, an EBP-chain walk, a raw stack scan, and
 assert-thread / assertion-text triage from any SFM crash dump:
 
 ```sh
-python tools/analyze_mdmp.py <path-to-dump.mdmp>
+python dev/analyze_mdmp.py <path-to-dump.mdmp>
 ```
 
 **Status: analysis paused at the user's request.** Facts below are fully
@@ -389,10 +389,10 @@ A single `execute_python` probe containing, in order:
 
 ## Analyzer
 
-`tools/analyze_mdmp.py` (project) parses any future SFM `.mdmp` the same
+`analyze_mdmp.py` (project) parses any future SFM `.mdmp` the same
 way: exception facts, faulting module+RVA, registers, EBP-chain walk, raw
 stack scan. Usage:
 
 ```sh
-python tools/analyze_mdmp.py <dump.mdmp> [--modules]
+python dev/analyze_mdmp.py <dump.mdmp> [--modules]
 ```

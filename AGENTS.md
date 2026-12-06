@@ -20,7 +20,6 @@ scene work through your harness's skill mechanism, and follow it exactly:
 | `sfm-create-models`      | creating, cloning, removing models                 |
 | `sfm-create-lights`      | lights                                             |
 | `sfm-create-cameras`     | cameras                                            |
-| `sfm-create-rig`         | native rig menu, constraints, custom rig cleanup   |
 
 ## Read first
 
@@ -34,12 +33,12 @@ links. The same files ship inside the addon.
 | Task                               | Read                                                                     |
 | ---------------------------------- | ------------------------------------------------------------------------ |
 | Any mutation                       | [docs/api-notes.md](docs/api-notes.md)                                   |
-| Crashes, forbidden APIs            | [docs/crash-forensics.md](docs/crash-forensics.md)                       |
-| Models, rigs, native menu          | [docs/models.md](docs/models.md)                                         |
+| Crash prevention                   | `sfm-fatal-patterns` skill (load before mutating)                        |
+| Models                             | [docs/models.md](docs/models.md)                                         |
 | Materials, skins, texture override | [docs/materials.md](docs/materials.md)                                   |
 | Animation keys and wrap issues     | [docs/animation.md](docs/animation.md)                                   |
 | Lights/cameras                     | [docs/lighting.md](docs/lighting.md), [docs/cameras.md](docs/cameras.md) |
-| Constraints/lock/IK findings       | [docs/constraints-and-ik.md](docs/constraints-and-ik.md)                 |
+| Constraints/IK (script-level)      | [docs/constraints-and-ik.md](docs/constraints-and-ik.md)                 |
 | File layout and bridge internals   | [docs/architecture.md](docs/architecture.md)                             |
 
 ### Additional docs
@@ -215,7 +214,6 @@ Full details are in [Sessions](docs/sessions.md).
 | Bodygroups                   | `bodygroup_ops` (`list`, `set`)                                            |
 | Material overrides / skins   | `material_ops` (`list_*`, `set_*`, `clear_overrides`)                      |
 | Animatable material params   | `execute_python` + `tools/material_anim.py` (pattern in docs/materials.md) |
-| Native rig menu              | `apply_native_rig`, `anim_set_select_status`                               |
 | Create / clone models        | `create_model`, `spawn_model`                                              |
 | Cameras and lights           | `spawn_camera`, `spawn_light`                                              |
 | List or remove elements      | `list_elements(kind=...)`, `remove_element(kind, name)`                    |
@@ -259,50 +257,13 @@ its tool list.
   `mat_reloadmaterial <relative material path>` from the bridge console tool.
   Never use `mat_reloadtextures` or `mat_reloadallmaterials` for this.
 - Do not not edit global client configs.
+- Do not try to apply rig scripts. Only create the rig script and tell
+  the user how to run it.
 
 ## Launch and window handling
 
 On Windows systems, `launch_sfm` may fail with `WinError 740`; use an elevated
 `Start-Process ... -Verb RunAs` launch when needed.
-
-## GUI and native menu operations
-
-Mouse-taking tools are annotated as destructive/unsafe; keep the user note
-short: approval is needed because the tool takes control of the mouse. Full
-HOW/WHY belongs in docs.
-
-For `apply_native_rig`:
-
-- It re-wraps `CQAnimationSetControlTree` as `QTreeView`, uses
-  `visualRect()` and `viewport.mapToGlobal()` for exact row coordinates,
-  sends real mouse events, and triggers the native QAction from a deferred
-  `QMenu` event filter.
-- Fixed pixel offsets break when earlier rigs expand rows.
-- The native QAction has the correct animation-set context even when
-  `sfm.GetCurrentAnimationSet()` returns `None` from the bridge.
-- `apply_native_rig` returns scheduling info immediately; verify with
-  `list_dags(...)` and `anim_set_select_status`.
-- A successful `rig_biped_simple` rig has 23 `rig_` controls and 4
-  `ikConstraint` entries.
-
-A minimized SFM window can make the menu action match but not fire. Restore
-first, then trigger the mouse tool.
-
-## Constraints, locks, and custom rig scripts
-
-- Native transform lock path: select follower first, Ctrl-click driver,
-  right-click, then `DAG Utilities Menu -> lock transform`.
-- Shipped constraint scripts live in
-  `game/platform/scripts/sfm/dag/multi/`: `constraint_aim.py`,
-  `constraint_orient.py`, `constraint_parent.py`, `constraint_point.py`.
-- Convention: the **last selected** control is constrained to earlier
-  selections.
-- `sfm.IKConstraint()` is a 2-bone solver. The experimental spine-IK script
-  was removed; see [docs/constraints-and-ik.md](docs/constraints-and-ik.md).
-- Complex custom rig scripts must ship with a matching removal script or
-  callable cleanup function. Test both on a throwaway model before applying
-  them to a real model. Cleanup must remove constraints, handles, transform
-  controls, custom groups, and null control-array entries.
 
 ## Crash handling
 
@@ -315,8 +276,9 @@ a triage task:
 4. Tell the user SFM died and ask before relaunching. A saved session is the
    only rollback point; anything unsaved is lost.
 
-Dump analysis (`tools/analyze_mdmp.py`) is a user/developer option, not part
-of the agent workflow. Prevent the next crash with `sfm-fatal-patterns`.
+Dump analysis is a development-only option under `dev/` and is not shipped.
+It is not part of the agent workflow. Prevent the next crash with
+`sfm-fatal-patterns`.
 
 ## Installer and runtime notes
 
