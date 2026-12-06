@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the path list that SFM's Workshop upload box accepts.
+r"""Build the path list that SFM's Workshop upload box accepts.
 
 SFM's "Publish Scripts to Steam" dialog has a single-line edit box that
 takes semicolon-separated absolute file paths. The file picker next to it

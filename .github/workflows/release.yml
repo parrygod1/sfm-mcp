@@ -1,0 +1,81 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_call:
+    inputs:
+      tag:
+        description: "Tag to release (e.g. v0.8.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout the tagged commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_call' && inputs.tag || github.ref_name }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Run tests
+        run: python -m unittest discover tests
+
+      - name: Check the tag matches VERSION
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ github.event_name == 'workflow_call' && inputs.tag || github.ref_name }}
+        run: |
+          $version = (Get-Content VERSION -Raw).Trim()
+          $tag = "$env:RELEASE_TAG".TrimStart("v")
+          if ($tag -ne $version) {
+            throw "Tag '$tag' does not match VERSION '$version'."
+          }
+          Write-Host "Releasing $version"
+
+      - name: Build the Workshop payload
+        run: python tools/package_workshop.py
+
+      - name: Package the release archive
+        shell: pwsh
+        run: |
+          $version = (Get-Content VERSION -Raw).Trim()
+          $archive = "sfm-mcp-$version.zip"
+          Compress-Archive -Path artifacts/sfm_mcp, artifacts/scripts `
+            -DestinationPath $archive
+          $item = Get-Item $archive
+          Write-Host "Archive: $($item.Name) ($($item.Length) bytes)"
+
+      - name: Extract release notes from CHANGELOG.md
+        shell: pwsh
+        run: |
+          $version = (Get-Content VERSION -Raw).Trim()
+          python dev/changelog_notes.py $version > release-notes.md
+          Get-Content release-notes.md
+
+      - name: Create the GitHub release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event_name == 'workflow_call' && inputs.tag || github.ref_name }}
+        run: |
+          $version = (Get-Content VERSION -Raw).Trim()
+          $archive = "sfm-mcp-$version.zip"
+          if (gh release view "$env:RELEASE_TAG" 2>$null) {
+            Write-Host "Release $env:RELEASE_TAG already exists; leaving it alone."
+            exit 0
+          }
+          gh release create "$env:RELEASE_TAG" $archive `
+            --title "SFM MCP $env:RELEASE_TAG" `
+            --notes-file release-notes.md `
+            --verify-tag

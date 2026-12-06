@@ -181,6 +181,12 @@ def _bridge_version():
         with open(os.path.join(MCP_HOME, "version.json"), "r") as handle:
             return str(json.load(handle).get("version", ""))
     except Exception:
+        pass
+    # Development checkout: no generated version.json, use the VERSION file.
+    try:
+        with open(os.path.join(MCP_HOME, "VERSION"), "r") as handle:
+            return handle.read().strip()
+    except Exception:
         return ""
 
 

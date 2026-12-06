@@ -169,6 +169,13 @@ def _runtime_version():
                   encoding="utf-8") as handle:
             return str(json.load(handle).get("version") or "0.0.0")
     except Exception:
+        pass
+    # Development checkout: no generated version.json, use the VERSION file.
+    try:
+        with open(os.path.join(_HERE, "VERSION"), "r",
+                  encoding="utf-8") as handle:
+            return handle.read().strip() or "0.0.0"
+    except Exception:
         return "0.0.0"
 
 

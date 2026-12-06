@@ -70,10 +70,12 @@ class PackageTest(unittest.TestCase):
         self._build()
         with open(os.path.join(self.out, "sfm_mcp", "version.json"),
                   encoding="utf-8") as handle:
-            version = json.load(handle)["version"]
-        with open(os.path.join(REPO, "version.json"),
-                  encoding="utf-8") as handle:
-            self.assertEqual(json.load(handle)["version"], version)
+            manifest = json.load(handle)
+        self.assertEqual(manifest["version"], package_workshop.read_version())
+        self.assertEqual(manifest["name"], "sfm-mcp")
+        self.assertNotIn("dev", manifest)
+        # The repo root no longer ships a version.json; VERSION is the source.
+        self.assertFalse(os.path.isfile(os.path.join(REPO, "version.json")))
 
     def test_package_excludes_dev_files(self):
         self._build()
@@ -182,10 +184,7 @@ class PackageTest(unittest.TestCase):
         self.assertTrue(result["ok"])
         self.assertEqual(result["addon"],
                          os.path.join(game, "workshop", "sfm_mcp"))
-        with open(os.path.join(REPO, "version.json"),
-                  encoding="utf-8") as handle:
-            expected = json.load(handle)["version"]
-        self.assertEqual(result["version"], expected)
+        self.assertEqual(result["version"], package_workshop.read_version())
         self.assertTrue(os.path.isfile(os.path.join(
             state, "bin", "launcher.py")))
         # The packaged addon still exposes AGENTS/docs/skills to the server.

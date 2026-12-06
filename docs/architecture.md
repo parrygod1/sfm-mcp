@@ -78,7 +78,9 @@ workshop\scripts\sfm\mainmenu\SFM MCP\    menu entries
 | `tools/native_bootstrap.py` | SFM Python 2.7 | Native track bootstrap and renderer refresh |
 | `tools/animation_groups.py` | SFM Python 2.7 | Animation-group templates |
 | `tools/animate.py` | SFM Python 2.7 | Generic animation keying helper |
-| `version.json` | any | Ship version, surfaced by bridge/Config |
+| `VERSION` | any | Release version source (copied into the artifact's `version.json`) |
+| `CHANGELOG.md` | any | Release notes, one section per version |
+| `version.json` (generated) | any | Ship version, surfaced by bridge/Config |
 | `launch_sfm.cmd` | Windows | Launch SFM with a default session |
 
 `dev/` holds development-only material (crash notes, minidump analyzer) and

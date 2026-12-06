@@ -89,10 +89,50 @@ artifacts/
     sfm_startup/{installer_core.py,launcher.py}
 ```
 
-Publish that folder through SFM's Steam Workshop dialog. Bump `version.json`
-before publishing; the bridge logs the version and `Scripts > SFM MCP >
-Config` shows the running one. `dev/` (crash notes, minidump analyzer) is
-not part of the artifact.
+Publish that folder through SFM's Steam Workshop dialog (or use the path
+list below). `dev/` (crash notes, minidump analyzer) is not part of the
+artifact.
+
+### Versioning, changelog and releases
+
+`VERSION` in the repo root is the single source of truth. The packager writes
+it into `sfm_mcp/version.json`, and the bridge, MCP server and Config dialog
+read the version from there.
+
+The `Version` workflow bumps the version from the **first line of the pushed
+commit message**:
+
+| Commit starts with | Bump | Example |
+| --- | --- | --- |
+| `release: ...` | middle number | `0.7.9` -> `0.8.0` |
+| `fix: ...` | last number | `0.7.9` -> `0.7.10` |
+| `major: ...` | first number | `0.7.9` -> `1.0.0` |
+
+Anything else (for example `chore:` or `docs:`) leaves the version alone.
+When a bump matches, the workflow:
+
+1. runs `dev/bump_version.py`, which writes `VERSION` and prepends a
+   `## <version> - <date>` section to `CHANGELOG.md` with the message text;
+2. commits `chore(release): v<version>` and pushes it;
+3. tags `v<version>` and pushes the tag;
+4. calls the `Release` workflow, which runs the tests, checks the tag against
+   `VERSION`, builds `artifacts/` with `tools/package_workshop.py`, zips
+   `sfm_mcp/` and `scripts/` into `sfm-mcp-<version>.zip`, and publishes a
+   GitHub release with the changelog section as its notes.
+
+So a normal release is just:
+
+```powershell
+git commit -m "fix: correct uninstall message"
+git push
+```
+
+A manual tag still works: pushing `v<version>` triggers the `Release`
+workflow directly. The `Tests` workflow runs the suite on pushes to
+`master`/`main` and on pull requests.
+
+Publishing to the Steam Workshop is still a manual SFM upload of the same
+`artifacts/` tree.
 
 ### Publishing every file type
 
@@ -132,7 +172,8 @@ patches SFM's native filter; the paste-list route needs no plugin.
 2. `execfile` the bridge in SFM (immediate) and/or restart the MCP server.
 3. Run the tests.
 4. Commit and push.
-5. Bump `version.json`, rebuild `artifacts`, publish.
+5. Push. The version workflow bumps `VERSION`/`CHANGELOG.md` and releases
+   when the commit starts with `release:`, `fix:` or `major:`.
 
 The bridge reads its config and writes its logs under
 `%LOCALAPPDATA%\SFM-MCP` in both the dev and Workshop setups. Set

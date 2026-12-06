@@ -28,8 +28,7 @@ import sys
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_OUT = os.path.join(REPO, "artifacts")
 
-RUNTIME_FILES = ("sfm_bridge.py", "sfm_mcp_server.py", "requirements.txt",
-                 "version.json")
+RUNTIME_FILES = ("sfm_bridge.py", "sfm_mcp_server.py", "requirements.txt")
 RUNTIME_DIRS = ("docs",)
 TOOL_EXCLUDE = {"list_sfm_windows.py", "minimize_sfm_windows.py",
                 "package_workshop.py"}
@@ -37,6 +36,24 @@ STARTUP_FILES = ("installer_core.py", "launcher.py")
 SKIP_DIRS = {"__pycache__", ".git", "ghidra", "tests", "logs", "shots",
              "tmp", ".tmp", ".ghidra-home"}
 SKIP_EXTS = {".pyc", ".pyo", ".mdmp", ".dmp"}
+VERSION_FILE = os.path.join(REPO, "VERSION")
+MANIFEST = {
+    "name": "sfm-mcp",
+    "schema": 1,
+    "description": "Model Context Protocol bridge for Source Filmmaker",
+}
+
+
+def read_version():
+    """Return the release version from the root VERSION file."""
+    try:
+        with open(VERSION_FILE, "r", encoding="utf-8") as handle:
+            version = handle.read().strip()
+    except OSError:
+        raise SystemExit("missing version file: " + VERSION_FILE)
+    if not version:
+        raise SystemExit("empty version file: " + VERSION_FILE)
+    return version
 
 
 def _ignore(_directory, names):
@@ -75,6 +92,14 @@ def build(out):
         if not os.path.isdir(source):
             raise SystemExit("missing runtime directory: " + name)
         _copy_tree(source, os.path.join(runtime, name))
+
+    version = read_version()
+    manifest = {"name": MANIFEST["name"], "schema": MANIFEST["schema"],
+                "version": version, "description": MANIFEST["description"]}
+    with open(os.path.join(runtime, "version.json"), "w",
+              encoding="utf-8") as handle:
+        json.dump(manifest, handle, indent=2)
+        handle.write("\n")
 
     tools_src = os.path.join(REPO, "tools")
     tools_dst = os.path.join(runtime, "tools")
@@ -152,8 +177,7 @@ def main(argv=None):
                         help="output folder (default: artifacts)")
     args = parser.parse_args(argv)
     out = build(args.out)
-    version = json.load(open(os.path.join(REPO, "version.json"),
-                             "r", encoding="utf-8"))["version"]
+    version = read_version()
     files = sum(len(names) for _root, _dirs, names in os.walk(out))
     print("Built SFM MCP %s Workshop addon at:" % version)
     print("  " + out)
