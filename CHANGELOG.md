@@ -13,6 +13,12 @@ automated.
 
 ## [Unreleased]
 
+## 0.8.0 - 2026-12-06
+
+### Changed
+
+- fix pipeline
+
 ## 0.7.9 - 2026-12-06
 
 ### Added
