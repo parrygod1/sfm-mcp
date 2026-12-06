@@ -43,13 +43,17 @@ jobs:
             exit 0
           }
           $tag = "v$new"
-          if (git rev-parse -q --verify "refs/tags/$tag") {
+          git rev-parse -q --verify "refs/tags/$tag" *> $null
+          if ($LASTEXITCODE -eq 0) {
             Write-Host "Tag $tag already exists; skipping."
             exit 0
           }
           Write-Host "Next version: $new ($tag)"
           "version=$new" >> $env:GITHUB_OUTPUT
           "tag=$tag" >> $env:GITHUB_OUTPUT
+          # git rev-parse above returns 1 when the tag is absent; pwsh would
+          # otherwise fail this step on that stale exit code.
+          exit 0
 
       - name: Bump VERSION and CHANGELOG.md
         if: steps.bump.outputs.tag != ''

@@ -90,8 +90,12 @@ class ChangelogTest(unittest.TestCase):
                                "version.yml"), encoding="utf-8") as handle:
             version_workflow = handle.read()
         for required in ("bump_version.py", "chore(release):",
-                         "git tag", "git push origin", "release.yml"):
+                         "git tag", "git push origin", "release.yml",
+                         "exit 0"):
             self.assertIn(required, version_workflow)
+        # git rev-parse exits 1 when the tag is missing; the step must not
+        # end on that stale code (pwsh propagates $LASTEXITCODE).
+        self.assertIn("*> $null", version_workflow)
 
 
 if __name__ == "__main__":

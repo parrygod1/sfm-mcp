@@ -1,11 +1,8 @@
 # SFM MCP
 
-A client-agnostic Model Context Protocol server that lets an AI agent inspect
-and animate **Source Filmmaker** through a small bridge running inside SFM's
+A Model Context Protocol server that lets an AI agent interact
+with **Source Filmmaker** through a small bridge running inside SFM's
 Python 2.7. The MCP server itself is a separate Python 3 process.
-
-No engine binaries are patched and no mouse automation is used. Every
-supported operation goes through the in-SFM bridge.
 
 ## Install (Steam Workshop)
 
@@ -39,8 +36,7 @@ Once connected, ask your agent to:
 - pose or key controls: `move`, `rotate`, `animate(op="rot", anchors="0:0,20,0")`
 - spawn scene elements: `create_model`, `spawn_camera`, `spawn_light`
 
-Tools return JSON. Mutations are undo-guarded, so Ctrl+Z in SFM undoes one
-tool call.
+Changes are undo-guarded, so Ctrl+Z in SFM undoes one tool call.
 
 ## What it can do
 
@@ -68,6 +64,7 @@ load both through the MCP server with `docs("agents")`.
 
 - When there is no element in the scene and a model needs to be added, the agent will have to bootstrap one by spawning a light first.
 - Some script executions can cause SFM to crash. The `sfm-fatal-patterns` skill lists the fatal classes and safe alternatives.
+- Some functionalities from the animation set editor are not available since they are not exposed in python
 
 ## Docs
 
