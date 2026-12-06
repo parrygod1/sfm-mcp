@@ -134,6 +134,29 @@ class PackageTest(unittest.TestCase):
         self._build()
         self.assertFalse(os.path.exists(stale))
 
+    def test_config_dialog_contract(self):
+        config_path = os.path.join(
+            REPO, "sfm_startup", "menu", "SFM MCP", "Config.py")
+        with open(config_path, encoding="utf-8") as handle:
+            text = handle.read()
+        for removed in ("autostart_label", "apply_button", "close_button",
+                        "Autostart:", "Apply", "Close", "connection_text",
+                        "clients"):
+            self.assertNotIn(removed, text)
+        for required in ("server_label", "QTextEdit", "setReadOnly(True)",
+                         "setPlainText(text)", "Connection snippet",
+                         "self._save_port()", "toggled.connect",
+                         "addStretch(1)"):
+            self.assertIn(required, text)
+
+    def test_install_result_shows_readonly_connection(self):
+        with open(os.path.join(REPO, "sfm_startup", "installer_core.py"),
+                  encoding="utf-8") as handle:
+            text = handle.read()
+        self.assertIn("QTextEdit", text)
+        self.assertIn("setReadOnly(True)", text)
+        self.assertIn("setPlainText(connection)", text)
+
     def test_menu_scripts_do_not_require_file_variable(self):
         menu = os.path.join(REPO, "sfm_startup", "menu", "SFM MCP")
         for name in sorted(os.listdir(menu)):

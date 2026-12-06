@@ -56,8 +56,8 @@ Point your client at the repo directly (no venv, no launcher):
 ```
 
 Optional `config.py` in the repo supplies `SFM_GAME_DIR` and
-`DEFAULT_SESSION`; environment variables override it. See
-`config.example.py`.
+`DEFAULT_SESSION`; environment variables override it. Copy
+`dev/config.example.py` to `config.py` (gitignored) as the template.
 
 ## Tests
 
@@ -93,6 +93,38 @@ Publish that folder through SFM's Steam Workshop dialog. Bump `version.json`
 before publishing; the bridge logs the version and `Scripts > SFM MCP >
 Config` shows the running one. `dev/` (crash notes, minidump analyzer) is
 not part of the artifact.
+
+### Publishing every file type
+
+SFM's "Publish Scripts to Steam" file picker only lists `.py` scripts, so
+`docs/*.md`, `AGENTS.md`, `version.json`, `requirements.txt` and the skills
+look absent. They are not: the dialog's path edit box is a plain
+semicolon-separated list of absolute paths with no extension filter. Paste
+a list such as
+
+```text
+D:\...\workshop\sfm_mcp\version.json;D:\...\workshop\sfm_mcp\AGENTS.md;...
+```
+
+and SFM uploads every file in it, whatever its type. `dev/make_publish_list.py`
+builds that line from the installed addon:
+
+```powershell
+py -3 dev/make_publish_list.py --clipboard
+```
+
+It scans `<game>\workshop\sfm_mcp` (or `--root`), plus the menu scripts in
+`<game>\workshop\scripts\sfm\mainmenu\SFM MCP` and the autoinit shim
+`<game>\workshop\scripts\sfm\autoinit\sfm_mcp.py` — the three trees the
+Workshop item installs. It skips `__pycache__`/`.pyc` and the unrelated
+`autoinit_manager.py`, prints the line, and copies it ready to paste.
+`--out publish-list.txt` saves it instead; `--no-menu` / `--no-autoinit`
+drop the optional trees. The script is development-only and is never
+packaged.
+
+An alternative is the community *Unrestricted Uploader* plugin, which
+patches SFM's native filter; the paste-list route needs no plugin.
+
 
 ## Update loop
 

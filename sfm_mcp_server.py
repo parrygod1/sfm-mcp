@@ -616,7 +616,7 @@ def launch_sfm(session: str = "") -> str:
     if not SFM_EXE or not os.path.isfile(SFM_EXE):
         return ("ERROR: sfm.exe not found. Call paths() for the detected "
                 "install; if it is empty, set SFM_GAME_DIR in config.py "
-                "(see config.example.py).")
+                "(see dev/config.example.py).")
     sess = session or DEFAULT_SESSION
     if not sess:
         return ("ERROR: no session configured. Call paths() to list the "

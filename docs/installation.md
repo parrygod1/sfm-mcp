@@ -60,7 +60,7 @@ to build absolute paths for `open_session()` and `launch_sfm()`.
 If `SFM_GAME_DIR` is missing, a Workshop install infers the game folder
 from its own location (`game\workshop\sfm_mcp` -> `game`). A development
 checkout has no such relationship, so set `SFM_GAME_DIR` in the repo
-`config.py` (copy `config.example.py`).
+`config.py` (copy `dev/config.example.py`).
 
 ## Updates
 
@@ -81,8 +81,13 @@ These are three different things:
   restart SFM, and run Repair. If the addon is present but the venv,
   config or connection was removed, Repair recreates them without touching
   the addon.
-- **Uninstall (menu):** disables autostart only. The addon and settings stay.
-  The dialog optionally offers to delete the local settings and venv.
+- **Uninstall (menu):** always disables autostart; there is no prompt to keep
+  it enabled. The addon and settings stay unless you accept the follow-up
+  offer to delete the local settings and venv. Close your IDE or agent that
+  is using SFM MCP first: if the MCP server is still running (or the IDE
+  relaunches it), the venv cannot be deleted. Uninstall then stops the MCP
+  server processes running from the venv, deletes the state folder, and
+  retries once.
 
 There is no file to clean up in the game folder after unsubscribing.
 

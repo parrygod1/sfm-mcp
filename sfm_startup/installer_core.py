@@ -430,29 +430,115 @@ def repair(game, state=None, bundle_root=None, python_command=None,
         python_prefix=python_prefix, create_venv=create_venv)
 
 
+def _stop_state_processes(state):
+    """Best-effort stop of MCP server processes running from state\\venv.
+
+    Windows only. Returns the number of processes asked to stop. The MCP
+    client may relaunch the server, so uninstall retries the delete once.
+    """
+    state = _abs(state)
+    venv = os.path.join(state, "venv")
+    if os.name != "nt" or not os.path.isdir(venv):
+        return 0
+    root = os.environ.get("SystemRoot", r"C:\Windows")
+    powershell = os.path.join(root, "System32", "WindowsPowerShell", "v1.0",
+                              "powershell.exe")
+    if not os.path.isfile(powershell):
+        powershell = "powershell.exe"
+    safe = state.replace("'", "''")
+    script = (
+        "$p = '%s'; "
+        "Get-Process -ErrorAction SilentlyContinue | "
+        "Where-Object { $_.Path -and $_.Path.StartsWith($p, "
+        "[System.StringComparison]::OrdinalIgnoreCase) } | "
+        "ForEach-Object { Stop-Process -Id $_.Id -Force "
+        "-ErrorAction SilentlyContinue; $_.Id }" % safe)
+    try:
+        proc = subprocess.Popen(
+            [powershell, "-NoProfile", "-NonInteractive", "-WindowStyle",
+             "Hidden", "-Command", script],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            creationflags=0x08000000)
+        out = proc.communicate()[0]
+    except Exception:
+        return 0
+    if hasattr(out, "decode"):
+        out = out.decode("utf-8", "replace")
+    count = len([line for line in str(out).splitlines() if line.strip()])
+    if count:
+        time.sleep(0.8)
+    return count
+
+
+def _remove_state(state):
+    """Stop the MCP server, delete the state folder, retry once."""
+    for _attempt in (0, 1):
+        if not os.path.isdir(state):
+            return True
+        _stop_state_processes(state)
+        shutil.rmtree(state, ignore_errors=True)
+    return not os.path.isdir(state)
+
+
 def uninstall(game, state=None, remove_local=False):
     """Disable autostart; settings and the addon stay unless asked."""
     state = _abs(state or default_state_dir())
     paths = _state_paths(state)
-    if os.path.isdir(state):
+    if os.path.isdir(state) and not remove_local:
         config = _load_json(paths["bridge_config"])
         config.setdefault("port", 7250)
         config["autoinit"] = False
         _write_json(paths["bridge_config"], config)
+
     removed = False
-    if remove_local and os.path.isdir(state):
-        shutil.rmtree(state, ignore_errors=True)
-        removed = not os.path.isdir(state)
+    if remove_local:
+        removed = _remove_state(state)
+
+    remnants = []
+    if remove_local and not removed and os.path.isdir(state):
+        try:
+            remnants = sorted(os.listdir(state))
+        except Exception:
+            remnants = []
+    venv_only = (remove_local and not removed and len(remnants) == 1 and
+                 remnants[0].lower() == "venv")
+
+    if not remove_local:
+        settings_kept = True
+        message = (
+            "Autostart disabled. Unsubscribe in Steam to remove the addon; "
+            "settings remain in " + state + ".")
+    elif removed:
+        settings_kept = False
+        message = (
+            "Autostart disabled. Local settings and the Python environment "
+            "were deleted from " + state + ". Unsubscribe in Steam to "
+            "remove the Workshop addon.")
+    elif venv_only:
+        settings_kept = False
+        message = (
+            "Autostart disabled. Local settings were deleted. The Python "
+            "environment remains at " + state + "\\venv because it is in "
+            "use; close your IDE or agent that is using SFM MCP, then "
+            "delete that folder.")
+    else:
+        settings_kept = True
+        message = (
+            "Autostart disabled. Some local files could not be deleted from "
+            + state + " (still in use): " + ", ".join(remnants) +
+            ". Close SFM and your IDE or agent that is using SFM MCP, then "
+            "run Uninstall again.")
+
     return {
         "ok": True,
         "autoinit_disabled": True,
         "state": state,
-        "settings_kept": not removed,
+        "settings_kept": settings_kept,
         "state_removed": removed,
+        "venv_kept": venv_only,
+        "remnants": remnants,
         "addon_kept": True,
-        "message": (
-            "Autostart disabled. Unsubscribe in Steam to remove the addon; "
-            "settings remain in " + state + "."),
+        "message": message,
     }
 
 
@@ -525,13 +611,36 @@ def _show_install_result(result):
     from PySide import QtGui
     connection = _read(result["connection"])
     _copy_connection_to_clipboard(connection)
-    text = ("SFM MCP is set up.\n\n"
-            "Addon:  %s\n"
-            "State:  %s\n"
-            "Python: %s\n\n"
-            "The MCP client connection snippet was copied to the clipboard."
-            % (result["addon"], result["state"], result["python"]))
-    QtGui.QMessageBox.information(None, "SFM MCP", text)
+
+    dialog = QtGui.QDialog()
+    dialog.setWindowTitle("SFM MCP")
+    dialog.resize(560, 430)
+    layout = QtGui.QVBoxLayout(dialog)
+
+    label = QtGui.QLabel(
+        "SFM MCP is set up.\n\n"
+        "Addon:  %s\n"
+        "State:  %s\n"
+        "Python: %s\n\n"
+        "The MCP client connection snippet was copied to the clipboard:"
+        % (result["addon"], result["state"], result["python"]), dialog)
+    label.setWordWrap(True)
+    layout.addWidget(label)
+
+    text = QtGui.QTextEdit(dialog)
+    text.setReadOnly(True)
+    text.setPlainText(connection)
+    text.setMinimumHeight(150)
+    layout.addWidget(text)
+
+    row = QtGui.QHBoxLayout()
+    row.addStretch(1)
+    ok = QtGui.QPushButton("OK", dialog)
+    ok.clicked.connect(dialog.accept)
+    row.addWidget(ok)
+    layout.addLayout(row)
+
+    dialog.exec_()
 
 
 def _install(game, bundle, default_session=""):
@@ -592,18 +701,15 @@ def run(mode, menu_file=None, game_dir=None):
         return result
 
     if mode == "uninstall":
-        answer = QtGui.QMessageBox.question(
-            None, "SFM MCP Uninstall",
-            "Disable SFM MCP autostart?\n\n"
-            "The Workshop addon and your settings stay in place. "
-            "Unsubscribe in Steam to remove the addon.",
-            QtGui.QMessageBox.Yes | QtGui.QMessageBox.No)
-        if answer != QtGui.QMessageBox.Yes:
-            return {"cancelled": True}
+        # Always disable autostart on uninstall; no keep/disable question.
         result = uninstall(game)
         answer = QtGui.QMessageBox.question(
             None, "SFM MCP Uninstall",
+            "Autostart has been disabled.\n\n"
             "Also delete local settings and the Python environment?\n\n"
+            "Close your IDE or agent that is using SFM MCP first. If the "
+            "MCP server is still running, the Python environment cannot be "
+            "deleted.\n\n"
             "This removes:\n%s\n\nChoose No to keep them for later."
             % result["state"],
             QtGui.QMessageBox.Yes | QtGui.QMessageBox.No)

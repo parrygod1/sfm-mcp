@@ -4,7 +4,7 @@ rem  launch_sfm.cmd - launch SFM with a session auto-loaded via the
 rem  official -sfm_loadsession switch.
 rem
 rem  Machine-agnostic: reads SFM_GAME_DIR / SFM_SESSION from the
-rem  environment (set once per machine, see config.example.py). If those
+rem  environment (set once per machine, see dev\config.example.py). If those
 rem  are not set, edit the fallback lines below.
 rem
 rem  Do NOT launch while another SFM instance is up (the bridge binds

@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)
@@ -196,7 +197,9 @@ class InstallerTest(unittest.TestCase):
     # -- uninstall ----------------------------------------------------------
     def test_uninstall_disables_autostart_and_keeps_settings(self):
         self._install()
-        result = core.uninstall(self.game, state=self.state)
+        with mock.patch.object(core, "_stop_state_processes") as stop:
+            result = core.uninstall(self.game, state=self.state)
+        stop.assert_not_called()
         self.assertTrue(result["autoinit_disabled"])
         self.assertFalse(self._read_json("bridge_config.json")["autoinit"])
         self.assertTrue(os.path.isfile(
@@ -204,15 +207,62 @@ class InstallerTest(unittest.TestCase):
         self.assertTrue(os.path.isfile(
             os.path.join(self.state, "mcp-connection.json")))
         self.assertTrue(os.path.isdir(self.addon))
+        self.assertIn("settings remain", result["message"])
 
     def test_uninstall_can_remove_local_state(self):
         self._install()
-        result = core.uninstall(self.game, state=self.state,
-                                remove_local=True)
+        with mock.patch.object(core, "_stop_state_processes") as stop:
+            result = core.uninstall(self.game, state=self.state,
+                                    remove_local=True)
+        stop.assert_called()
         self.assertTrue(result["state_removed"])
         self.assertFalse(os.path.isdir(self.state))
         self.assertTrue(os.path.isdir(self.addon),
                         "uninstall must never delete the Workshop addon")
+        self.assertIn("were deleted", result["message"])
+        self.assertNotIn("settings remain", result["message"])
+
+    def test_uninstall_reports_venv_kept_when_in_use(self):
+        self._install()
+        os.makedirs(os.path.join(self.state, "venv"), exist_ok=True)
+        for name in os.listdir(self.state):
+            if name == "venv":
+                continue
+            path = os.path.join(self.state, name)
+            if os.path.isdir(path):
+                shutil.rmtree(path)
+            else:
+                os.remove(path)
+        with mock.patch.object(core, "_stop_state_processes", return_value=0), \
+                mock.patch.object(core.shutil, "rmtree", return_value=None):
+            result = core.uninstall(self.game, state=self.state,
+                                    remove_local=True)
+        self.assertTrue(result["venv_kept"])
+        self.assertFalse(result["settings_kept"])
+        self.assertIn("Local settings were deleted", result["message"])
+        self.assertIn("close your ide or agent", result["message"].lower())
+
+    def test_uninstall_reports_files_left_when_locked(self):
+        self._install()
+        with mock.patch.object(core.shutil, "rmtree", return_value=None):
+            result = core.uninstall(self.game, state=self.state,
+                                    remove_local=True)
+        self.assertTrue(result["settings_kept"])
+        self.assertIn("could not be deleted", result["message"])
+        self.assertIn("install.json", result["message"])
+        self.assertIn("ide or agent", result["message"].lower())
+
+    def test_uninstall_flow_always_disables_autostart(self):
+        with open(os.path.join(REPO, "sfm_startup", "installer_core.py"),
+                  encoding="utf-8") as handle:
+            text = handle.read()
+        block = text.split('if mode == "uninstall":', 1)[1].split(
+            "raise ValueError", 1)[0]
+        self.assertNotIn("Disable SFM MCP autostart?", block)
+        self.assertNotIn('"cancelled": True', block)
+        self.assertIn("Autostart has been disabled.", block)
+        self.assertIn("Close your IDE or agent", block)
+        self.assertIn("result = uninstall(game)", block)
 
     # -- repair / unsubscribe ----------------------------------------------
     def test_repair_reports_unsubscribed_addon_and_keeps_state(self):

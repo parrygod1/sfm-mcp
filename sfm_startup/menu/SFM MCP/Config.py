@@ -57,16 +57,17 @@ class ConfigDialog(QtGui.QDialog):
         self.state = state
         self.game = game
         self.setWindowTitle("SFM MCP Config")
-        self.resize(460, 300)
+        self.resize(520, 250)
 
         layout = QtGui.QVBoxLayout(self)
+
+        self.server_label = QtGui.QLabel(self)
+        self.server_label.setStyleSheet("font-weight: bold;")
+        layout.addWidget(self.server_label)
+
         self.status_label = QtGui.QLabel(self)
         self.status_label.setWordWrap(True)
         layout.addWidget(self.status_label)
-
-        self.autostart_label = QtGui.QLabel(self)
-        self.autostart_label.setWordWrap(True)
-        layout.addWidget(self.autostart_label)
 
         form = QtGui.QFormLayout()
         self.port = QtGui.QSpinBox(self)
@@ -76,6 +77,8 @@ class ConfigDialog(QtGui.QDialog):
         self.autoinit.setText("Start bridge automatically when SFM launches")
         form.addRow("Autoinit", self.autoinit)
         layout.addLayout(form)
+
+        layout.addStretch(1)
 
         buttons = QtGui.QHBoxLayout()
         self.run_button = QtGui.QPushButton("Run", self)
@@ -93,65 +96,69 @@ class ConfigDialog(QtGui.QDialog):
         tools_row.addWidget(self.folder_button)
         layout.addLayout(tools_row)
 
-        apply_row = QtGui.QHBoxLayout()
-        self.apply_button = QtGui.QPushButton("Apply", self)
-        self.close_button = QtGui.QPushButton("Close", self)
-        apply_row.addStretch(1)
-        apply_row.addWidget(self.apply_button)
-        apply_row.addWidget(self.close_button)
-        layout.addLayout(apply_row)
-
         self.run_button.clicked.connect(self._run)
         self.restart_button.clicked.connect(self._restart)
         self.stop_button.clicked.connect(self._stop)
-        self.apply_button.clicked.connect(self._apply)
         self.copy_button.clicked.connect(self._copy_connection)
         self.folder_button.clicked.connect(self._open_folder)
-        self.close_button.clicked.connect(self.close)
+        self.autoinit.toggled.connect(self._autoinit_changed)
 
         self.timer = QtCore.QTimer(self)
         self.timer.timeout.connect(self.refresh_status)
         self.timer.start(500)
         self.refresh_status()
 
-    def _autoinit_text(self):
+    def _connection_path(self):
+        return os.path.join(self.state, "mcp-connection.json")
+
+    def _read_connection(self):
         try:
-            status = self.core.detect_autoinit(self.game)
+            return open(self._connection_path()).read()
         except Exception:
-            return "Autostart: unknown"
-        if status.get("installed"):
-            return ("Autostart: Autoinit Manager detected. "
-                    "Uncheck Autoinit above to disable.")
-        return ("Autostart: Autoinit Manager not found. Add it on the Steam "
-                "Workshop, then restart SFM.")
+            return ""
 
     def refresh_status(self):
         try:
             status = self.control["status"]()
         except Exception as exc:
-            self.status_label.setText("Status error: %s" % exc)
+            self.server_label.setText("Server: status error: %s" % exc)
             return
-        state = "Running" if status.get("active") else "Stopped"
-        self.status_label.setText(
-            "%s on %s:%d\nSettings: %s" %
-            (state, status.get("host", "127.0.0.1"),
-             int(status.get("port", 7250)), self.state))
-        self.autostart_label.setText(self._autoinit_text())
+        active = bool(status.get("active"))
+        host = status.get("host", "127.0.0.1")
+        port = int(status.get("port", 7250))
+        if active:
+            text = "Server: Running on %s:%d" % (host, port)
+        else:
+            text = "Server: Stopped"
+        self.server_label.setText(text)
+        self.status_label.setText("Settings: %s" % self.state)
         if not self.port.hasFocus():
-            self.port.setValue(int(status.get("port", 7250)))
+            self.port.setValue(port)
         if not self.autoinit.hasFocus():
+            self.autoinit.blockSignals(True)
             self.autoinit.setChecked(bool(status.get("autoinit", True)))
+            self.autoinit.blockSignals(False)
+
+    def _save_port(self):
+        new_port = int(self.port.value())
+        self.control["set_port"](new_port)
+        return new_port
 
     def _run(self):
         try:
-            if not self.control["status"]().get("active"):
+            before = self.control["status"]()
+            new_port = self._save_port()
+            if not before.get("active"):
                 self.control["run"]()
+            elif new_port != int(before.get("port", 7250)):
+                self.control["restart"]()
             self.refresh_status()
         except Exception as exc:
             QtGui.QMessageBox.critical(self, "SFM MCP", str(exc))
 
     def _restart(self):
         try:
+            self._save_port()
             self.control["restart"]()
             self.refresh_status()
         except Exception as exc:
@@ -164,36 +171,44 @@ class ConfigDialog(QtGui.QDialog):
         except Exception as exc:
             QtGui.QMessageBox.critical(self, "SFM MCP", str(exc))
 
-    def _apply(self):
+    def _autoinit_changed(self, checked):
         try:
-            before = self.control["status"]()
-            new_port = int(self.port.value())
-            port_changed = new_port != int(before.get("port", 7250))
-            self.control["set_port"](new_port)
-            self.control["set_autoinit"](self.autoinit.isChecked())
-            if before.get("active") and port_changed:
-                self.control["restart"]()
+            self.control["set_autoinit"](bool(checked))
             self.refresh_status()
-            QtGui.QMessageBox.information(
-                self, "SFM MCP", "Settings saved.")
         except Exception as exc:
             QtGui.QMessageBox.critical(self, "SFM MCP", str(exc))
+            self.refresh_status()
 
     def _copy_connection(self):
-        path = os.path.join(self.state, "mcp-connection.json")
-        try:
-            text = open(path).read()
-        except Exception:
-            text = ""
+        text = self._read_connection()
         if not text:
             QtGui.QMessageBox.warning(
                 self, "SFM MCP",
                 "No connection file yet. Run Scripts > SFM MCP > Install.")
             return
         QtGui.QApplication.clipboard().setText(text)
-        QtGui.QMessageBox.information(
-            self, "SFM MCP",
-            "Connection snippet copied to the clipboard.")
+
+        dialog = QtGui.QDialog(self)
+        dialog.setWindowTitle("SFM MCP - Connection snippet")
+        dialog.resize(560, 420)
+        layout = QtGui.QVBoxLayout(dialog)
+        label = QtGui.QLabel(
+            "The MCP client connection snippet was copied to the clipboard:",
+            dialog)
+        label.setWordWrap(True)
+        layout.addWidget(label)
+        box = QtGui.QTextEdit(dialog)
+        box.setReadOnly(True)
+        box.setPlainText(text)
+        box.setMinimumHeight(150)
+        layout.addWidget(box)
+        row = QtGui.QHBoxLayout()
+        row.addStretch(1)
+        ok = QtGui.QPushButton("OK", dialog)
+        ok.clicked.connect(dialog.accept)
+        row.addWidget(ok)
+        layout.addLayout(row)
+        dialog.exec_()
 
     def _open_folder(self):
         QtGui.QDesktopServices.openUrl(
