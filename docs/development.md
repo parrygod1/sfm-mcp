@@ -128,8 +128,17 @@ git push
 ```
 
 A manual tag still works: pushing `v<version>` triggers the `Release`
-workflow directly. The `Tests` workflow runs the suite on pushes to
-`master`/`main` and on pull requests.
+workflow directly. To publish an **existing** tag that never got a release
+(for example after a failed run), open **Actions -> Release -> Run workflow**
+and enter the tag, or re-push it:
+
+```powershell
+git push origin ":refs/tags/v0.7.9"   # delete
+git push origin "v0.7.9"              # re-push triggers Release
+```
+
+The `Tests` workflow runs the suite on pushes to `master`/`main` and on pull
+requests.
 
 Publishing to the Steam Workshop is still a manual SFM upload of the same
 `artifacts/` tree.

@@ -10,6 +10,12 @@ on:
         description: "Tag to release (e.g. v0.8.0)"
         required: true
         type: string
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to release (e.g. v0.8.0)"
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -18,10 +24,21 @@ jobs:
   release:
     runs-on: windows-latest
     steps:
+      - name: Resolve the release tag
+        id: tag
+        shell: pwsh
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          $tag = if ($env:INPUT_TAG) { $env:INPUT_TAG } else { "${{ github.ref_name }}" }
+          if (-not $tag) { throw "No release tag resolved." }
+          Write-Host "Release tag: $tag"
+          "value=$tag" >> $env:GITHUB_OUTPUT
+
       - name: Checkout the tagged commit
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event_name == 'workflow_call' && inputs.tag || github.ref_name }}
+          ref: ${{ steps.tag.outputs.value }}
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -34,7 +51,7 @@ jobs:
       - name: Check the tag matches VERSION
         shell: pwsh
         env:
-          RELEASE_TAG: ${{ github.event_name == 'workflow_call' && inputs.tag || github.ref_name }}
+          RELEASE_TAG: ${{ steps.tag.outputs.value }}
         run: |
           $version = (Get-Content VERSION -Raw).Trim()
           $tag = "$env:RELEASE_TAG".TrimStart("v")
@@ -67,7 +84,7 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ github.event_name == 'workflow_call' && inputs.tag || github.ref_name }}
+          RELEASE_TAG: ${{ steps.tag.outputs.value }}
         run: |
           $version = (Get-Content VERSION -Raw).Trim()
           $archive = "sfm-mcp-$version.zip"

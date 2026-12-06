@@ -83,9 +83,13 @@ class ChangelogTest(unittest.TestCase):
                                "release.yml"), encoding="utf-8") as handle:
             workflow = handle.read()
         for required in ("tags:", '"v*"', "VERSION", "package_workshop.py",
-                         "sfm-mcp-$version.zip", "gh release create"):
+                         "sfm-mcp-$version.zip", "gh release create",
+                         "workflow_dispatch", "inputs.tag"):
             self.assertIn(required, workflow)
         self.assertTrue(re.search(r"Compress-Archive", workflow))
+        # A called workflow keeps the caller's github context, so
+        # github.event_name is "push" there; inputs.tag must win.
+        self.assertNotIn("event_name", workflow)
         with open(os.path.join(REPO, ".github", "workflows",
                                "version.yml"), encoding="utf-8") as handle:
             version_workflow = handle.read()
