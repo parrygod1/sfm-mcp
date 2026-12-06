@@ -193,6 +193,8 @@ def _blog(msg):
 # Re-executing this file stops the previous instance and starts a new one.
 # ---------------------------------------------------------------------------
 _WORK = Queue.Queue()
+_CLIENTS = set()
+_CLIENTS_LOCK = threading.Lock()
 _PREV_TIMER = getattr(__builtin__, "_SFM_MCP_TIMER", None)
 _PREV_SERVER = getattr(__builtin__, "_SFM_MCP_SERVER", None)
 _TIMER = None
@@ -312,7 +314,7 @@ def _iter_selection():
 # ---------------------------------------------------------------------------
 def t_ping():
     return {
-        "bridge": "sfm-mcp v0.3.0",
+        "bridge": "sfm-mcp v%s" % (VERSION or "dev"),
         "sfm_version": sfmApp.Version(),
         "has_document": bool(sfmApp.HasDocument()),
         "vs_available": vs is not None,
@@ -338,12 +340,32 @@ def t_session_info():
     safe("head_time_seconds", lambda: sfmApp.GetHeadTimeInSeconds())
     safe("timeline_mode", lambda: sfmApp.GetNameForTimelineMode(sfmApp.GetTimelineMode()))
     safe("movie_name", lambda: _name_or_none(sfmApp.GetMovie()))
+    safe("map", lambda: (
+        sfmApp.GetMovie().GetMapName() if sfmApp.GetMovie() else ""))
     safe("current_shot", lambda: _name_or_none(sfmApp.GetShotAtCurrentTime()))
     safe("shots", lambda: [
         {"name": _name_or_none(s), "type": _type_or_none(s)}
         for s in (sfmApp.GetShots() or [])
     ])
     safe("current_animation_set", lambda: _name_or_none(sfm.GetCurrentAnimationSet()))
+    return info
+
+
+def t_open_session(path):
+    """Open an absolute .dmx session path; discards unsaved changes."""
+    path = os.path.abspath(str(path))
+    if not path.lower().endswith(".dmx"):
+        raise ValueError("path must be an absolute .dmx session file")
+    if not os.path.isfile(path):
+        raise RuntimeError("session not found: " + path)
+    opened = sfmApp.OpenDocument(filename=path)
+    info = t_session_info()
+    if not info.get("has_document"):
+        raise RuntimeError("OpenDocument did not open a document: " + path)
+    info["path"] = path
+    # In this build OpenDocument returns False even when it succeeds; always
+    # verify with has_document / movie_name.
+    info["open_document_return"] = bool(opened)
     return info
 
 
@@ -368,6 +390,10 @@ def t_session_info():
 
 def _get_anim_sets():
     """All animation sets across shots: [(shot_name, set_name, element)]."""
+    if not sfmApp.HasDocument():
+        raise RuntimeError(
+            "no document open; call open_session(path) with an absolute "
+            ".dmx path, or open a session in SFM first")
     out = []
     for sh in (sfmApp.GetShots() or []):
         try:
@@ -1892,6 +1918,10 @@ def _cap_list(value, cap):
 
 def t_list_elements(kind="all", limit=50):
     """List scene models, lights and/or cameras in one compact response."""
+    if not sfmApp.HasDocument():
+        raise RuntimeError(
+            "no document open; call open_session(path) with an absolute "
+            ".dmx path, or open a session in SFM first")
     kind = str(kind or "all").lower()
     cap = max(0, int(limit))
     out = {}
@@ -2013,6 +2043,20 @@ def t_scene_snapshot(filter="", limit=20):
         except Exception as e:
             out[key] = "error: %s" % e
 
+    if not sfmApp.HasDocument():
+        return {
+            "ping": t_ping(),
+            "session": t_session_info(),
+            "counts": None,
+            "animation_sets": [],
+            "dags": None,
+            "next": (
+                "No document is open. Ask the user which .dmx session to "
+                "use, then call open_session(path) with an absolute path. "
+                "NewDocument/LoadMap do not open an existing scene or "
+                "attach a map in this build."),
+        }
+
     safe("ping", t_ping)
     safe("session", t_session_info)
     try:
@@ -2056,6 +2100,7 @@ def t_scene_snapshot(filter="", limit=20):
 TOOL_TABLE = {
     "ping": t_ping,
     "session_info": t_session_info,
+    "open_session": t_open_session,
     "list_animation_sets": t_list_animation_sets,
     "list_dags": t_list_dags,
     "find_dag": t_find_dag,
@@ -2172,38 +2217,64 @@ def _pump():
 # ---------------------------------------------------------------------------
 class _Handler(SocketServer.StreamRequestHandler):
     def handle(self):
-        while True:
-            try:
-                line = self.rfile.readline()
-            except Exception:
-                return
-            if not line:
-                return
-            try:
-                payload = json.loads(line)
-            except Exception:
-                resp = {"ok": False, "error": "invalid JSON request"}
-            else:
-                response_q = Queue.Queue()
-                _WORK.put((payload, response_q))
+        with _CLIENTS_LOCK:
+            _CLIENTS.add(self.connection)
+        try:
+            while True:
                 try:
-                    resp = response_q.get(timeout=REQUEST_TIMEOUT)
-                except Queue.Empty:
-                    resp = {
-                        "ok": False,
-                        "error": "bridge main-thread timeout (%ss) - SFM may "
-                                 "be blocked or busy" % REQUEST_TIMEOUT,
-                    }
-            try:
-                self.wfile.write(json.dumps(resp) + "\n")
-                self.wfile.flush()
-            except Exception:
-                return
+                    line = self.rfile.readline()
+                except Exception:
+                    return
+                if not line:
+                    return
+                try:
+                    payload = json.loads(line)
+                except Exception:
+                    resp = {"ok": False, "error": "invalid JSON request"}
+                else:
+                    response_q = Queue.Queue()
+                    _WORK.put((payload, response_q))
+                    try:
+                        resp = response_q.get(timeout=REQUEST_TIMEOUT)
+                    except Queue.Empty:
+                        resp = {
+                            "ok": False,
+                            "error": "bridge main-thread timeout (%ss) - SFM "
+                                     "may be blocked or busy" % REQUEST_TIMEOUT,
+                        }
+                try:
+                    self.wfile.write(json.dumps(resp) + "\n")
+                    self.wfile.flush()
+                except Exception:
+                    return
+        finally:
+            with _CLIENTS_LOCK:
+                _CLIENTS.discard(self.connection)
 
 
 class _Server(SocketServer.ThreadingTCPServer):
     allow_reuse_address = True
     daemon_threads = True
+
+
+def _close_clients():
+    """Close live client sockets so a reload is visible immediately.
+
+    Without this, a client that holds a long-lived socket (the Python 3 MCP
+    server does) keeps waiting on the old handler until the request timeout.
+    """
+    with _CLIENTS_LOCK:
+        clients = list(_CLIENTS)
+        _CLIENTS.clear()
+    for client in clients:
+        try:
+            client.shutdown(socket.SHUT_RDWR)
+        except Exception:
+            pass
+        try:
+            client.close()
+        except Exception:
+            pass
 
 
 # ---------------------------------------------------------------------------
@@ -2222,6 +2293,7 @@ def _status():
 
 def _stop():
     global _TIMER, _SERVER
+    _close_clients()
     if _TIMER is not None:
         try:
             _TIMER.stop()
@@ -2279,6 +2351,7 @@ def _start():
           (getattr(__builtin__, "_SFM_MCP_ACTIVE", False), VERSION))
     if getattr(__builtin__, "_SFM_MCP_ACTIVE", False):
         # v0.1.1 hot-reload: stop the previous instance, keep going.
+        _close_clients()
         try:
             if _PREV_TIMER is not None:
                 _PREV_TIMER.stop()

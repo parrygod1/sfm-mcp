@@ -58,14 +58,24 @@ do not copy game assets into the repo.
 
    Call `scene_snapshot()` once (it includes ping, session info, animation
    sets, element counts and a short filtered dag list). Confirm
-   `ping.has_document` and note the FPS, head time and shot. Call `ping`
-   alone only when checking for a crash, or use `batch_call([...])` to
-   combine several reads into one round trip.
+   `ping.has_document` and note the FPS, head time, shot and `session.map`.
+   Call `ping` alone only when checking for a crash, or use
+   `batch_call([...])` to combine several reads into one round trip.
+
+   If `has_document` is `false`, no session is open. Ask the user which
+   `.dmx` to use, then call `open_session(path)` with an absolute path. Do
+   not use `NewDocument`/`LoadMap` to open an existing scene: `NewDocument`
+   creates a map-less session and `LoadMap` alone does not attach a map in
+   this build. See [docs/sessions.md](docs/sessions.md).
 
 2. **Check prerequisites before spawning**
 
-   If loading or spawning into a map, verify the map exists through SFM's
-   mounted filesystem first. `maps/stage_big.bsp` has been verified.
+   A session's map comes from the movie (`session.map`). To put a map in a
+   session, set the **active clip**'s `mapname` to `<mapname>`
+   (`session -> activeClip -> mapname`) **and** run the console command
+   `map <mapname>` (`run_console_command`). Both steps are required; either
+   one alone leaves the session map-less. Do not use `LoadMap` for this.
+   See [docs/sessions.md](docs/sessions.md).
 
 3. **Save the scene before any changes**
 
@@ -159,7 +169,8 @@ Full details are in [Sessions](docs/sessions.md).
 | One-call overview              | `scene_snapshot`, `batch_call` (read-only ops in one round trip)           |
 | Tool documentation             | `help(topic)`; `docs(topic)` for AGENTS.md, skills and reference docs      |
 | Health / version               | `ping`                                                                     |
-| Session and shot details       | `scene_snapshot()` (`session` field)                                       |
+| Session and shot details       | `scene_snapshot()` (`session` field, including `session.map`)              |
+| Open a session                 | `open_session(path)` (absolute `.dmx`; discards unsaved changes)           |
 | Find animation sets and DAGs   | `scene_snapshot()`, `list_dags(filter=..., limit=...)`, `find_dag`          |
 | Read current local transform   | `get_transform`                                                            |
 | Key a single pose              | `move`, `rotate`, or `animate(op=..., anchors="frame:...")`                 |

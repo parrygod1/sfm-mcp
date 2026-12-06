@@ -115,12 +115,14 @@ def _runtime_version():
         return "0.0.0"
 
 
-INSTRUCTIONS = """Source Filmmaker control bridge (35 tools).
+INSTRUCTIONS = """Source Filmmaker control bridge (36 tools).
 
 Prerequisites: SFM running with a session open and the bridge active
 (auto-started by the Workshop addon, or execfile(r"<MCP_HOME>\\sfm_bridge.py")).
 
-Call `ping` first. Open with `scene_snapshot()` or `batch_call([...])`
+Call `ping` first. If `has_document` is false, ask the user which .dmx
+session to open and call `open_session(path)`; do not use NewDocument to
+open an existing scene. Open with `scene_snapshot()` or `batch_call([...])`
 instead of long discovery chains. Before scene work, call `docs("agents")`
 and load the matching skill from `docs()`. Use `help(topic)` for individual
 tool docs. Safety rules: AGENTS.md. `get_transform` is LOCAL space;
@@ -297,6 +299,7 @@ _SHORT = {
     "animate_batch": "Write many animation ops in one call. plan=JSON list of ops.",
     "save_session": "Save the document to a full .dmx path.",
     "docs": "Read AGENTS.md, a skill, or a reference doc; docs() lists topics.",
+    "open_session": "Open a .dmx session by absolute path; discards unsaved changes.",
     "execute_python": "Run Python 2.7 inside SFM. Last resort; can crash SFM.",
 }
 
@@ -318,6 +321,17 @@ def ping() -> str:
     """Check that the SFM bridge is alive. Returns SFM version and whether a
     document/session is open. Call this first."""
     return _call_str("ping")
+
+
+@_tool()
+def open_session(path: str) -> str:
+    """Open a .dmx session by absolute path.
+
+    Discards unsaved in-memory changes: ask the user first. `OpenDocument`
+    returns False in this build even when it succeeds, so verify with the
+    returned has_document/movie_name/map fields (or scene_snapshot()).
+    """
+    return _call_str("open_session", path=path)
 
 
 @_tool()
@@ -683,6 +697,7 @@ def docs(topic: str = "") -> str:
 
     Call with no topic to list them. Topics: agents (AGENTS.md), skills
     (JSON summary), skill:<id> (SKILL.md), doc:<name> (docs/<name>.md).
+    A bare doc name ("sessions") or skill id ("sfm-animation") also works.
     Load docs("agents") and the skill matching your task before scene work.
     """
     if not topic:
@@ -711,6 +726,13 @@ def docs(topic: str = "") -> str:
         if os.path.isfile(path):
             return _read_doc(path)
         return "ERROR: unknown doc %r; docs() lists docs" % name
+    if re.match(r"^[A-Za-z0-9_-]+$", topic):
+        path = os.path.join(_HERE, "docs", topic + ".md")
+        if os.path.isfile(path):
+            return _read_doc(path)
+        for name, skill_path, _desc in _doc_skill_entries():
+            if name == topic:
+                return _read_doc(skill_path)
     return "ERROR: unknown topic %r; docs() lists topics" % topic
 
 

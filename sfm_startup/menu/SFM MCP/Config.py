@@ -23,6 +23,13 @@ def _load_control(bundle, state, game):
         return None, "Bridge file not found:\n" + bridge
     os.environ["SFM_MCP_STATE_DIR"] = state
     os.environ["SFM_MCP_GAME_DIR"] = game
+    # Reuse the live control when the bridge is already loaded. Re-execing
+    # the bridge here used to replace its globals under a running server and
+    # left the MCP client holding a stale socket.
+    import __builtin__
+    control = getattr(__builtin__, "_SFM_MCP_CONTROL", None)
+    if control is not None:
+        return control, ""
     old = os.environ.get("SFM_MCP_NO_AUTOSTART", "")
     os.environ["SFM_MCP_NO_AUTOSTART"] = "1"
     try:
@@ -36,7 +43,6 @@ def _load_control(bundle, state, game):
                 del os.environ["SFM_MCP_NO_AUTOSTART"]
             except Exception:
                 pass
-    import __builtin__
     control = getattr(__builtin__, "_SFM_MCP_CONTROL", None)
     if control is None:
         return None, "Bridge did not register its control interface."
