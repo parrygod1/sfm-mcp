@@ -105,8 +105,8 @@ ns["setup_animatable_material_param"](
 3. `set_control_value` changes the value, and `read_param_values` shows the
    new value on every material after a frame pump.
 4. The slider shows in the Animation Set Editor, in the named group.
-5. If SFM crashes, stop and triage with the sfm-crash-triage skill. Do not
-   replay the call.
+5. If SFM crashes, stop and follow the stop rule in `sfm-fatal-patterns`.
+   Do not replay the call.
 
 ## Limits
 

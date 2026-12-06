@@ -23,7 +23,12 @@ own skill (`sfm-create-cameras`).
 3. **Verify**: `list_elements(kind="light")`, then move the light and confirm the
    viewport reacts. `move` / `rotate` key the existing channel log so the
    change is durable and renders; value-only writes do not drive the
-   render.
+   render. The spawn result reports `controls` and `operators`; a native
+   light set has transform plus the light-setting controls (intensity,
+   ambient intensity, FOVs, radius, distances, attenuation, shadows, edges,
+   cut-on/off, volumetric, width/height) and RGBA color controls.
+   `casts_shadows`, `uberlight` and `texture` are attributes only; the
+   native light set does not animate them.
 4. **Remove**: `remove_element(kind="light", name=...)` deletes the light and its anim
    set; the deletion refreshes through the native Cameras group eye icon.
 

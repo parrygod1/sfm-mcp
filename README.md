@@ -31,7 +31,8 @@ Development from this repository is separate; see
 Once connected, ask your agent to:
 
 - read the workflow guide and skills: `docs("agents")`, `docs()`
-- check SFM state: `scene_snapshot()` (one call, includes session details) or `ping`
+- open a session: `open_session(path)` (absolute `.dmx` path)
+- check SFM state: `scene_snapshot()` (one call, includes session details and the map) or `ping`
 - inspect a scene: `list_dags(filter="head", limit=20)`, `find_dag`, or
   `batch_call([...])` to combine several reads
 - read full tool docs: `help("animate")` (`help()` lists topics)

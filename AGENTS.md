@@ -11,16 +11,16 @@ agent skills in `.agents/skills/<skill-id>/SKILL.md` (SKILL.md + frontmatter
 format; harness-agnostic). Load the relevant skill by its ID **before**
 scene work through your harness's skill mechanism, and follow it exactly:
 
-| Skill                    | Use when                                            |
-| ------------------------ | --------------------------------------------------- |
-| `sfm-crash-triage`       | the bridge drops or SFM crashes                     |
-| `sfm-material-overrides` | skins, textures, material parameters                |
-| `sfm-material-animation` | animatable material controls (cloak-style sliders)  |
-| `sfm-animation`          | keying transforms / flexes, audits, wrap sampling   |
-| `sfm-create-models`      | creating, cloning, removing models                  |
-| `sfm-create-lights`      | lights                                              |
-| `sfm-create-cameras`     | cameras                                             |
-| `sfm-create-rig`         | native rig menu, constraints, custom rig cleanup    |
+| Skill                    | Use when                                           |
+| ------------------------ | -------------------------------------------------- |
+| `sfm-fatal-patterns`     | before any DME mutation or risky scene work        |
+| `sfm-material-overrides` | skins, textures, material parameters               |
+| `sfm-material-animation` | animatable material controls (cloak-style sliders) |
+| `sfm-animation`          | keying transforms / flexes, audits, wrap sampling  |
+| `sfm-create-models`      | creating, cloning, removing models                 |
+| `sfm-create-lights`      | lights                                             |
+| `sfm-create-cameras`     | cameras                                            |
+| `sfm-create-rig`         | native rig menu, constraints, custom rig cleanup   |
 
 ## Read first
 
@@ -58,31 +58,41 @@ do not copy game assets into the repo.
 
    Call `scene_snapshot()` once (it includes ping, session info, animation
    sets, element counts and a short filtered dag list). Confirm
-   `ping.has_document` and note the FPS, head time, shot and `session.map`.
-   Call `ping` alone only when checking for a crash, or use
-   `batch_call([...])` to combine several reads into one round trip.
+   `ping.has_document` and note the FPS, head time, shot, `session.map` and
+   `state_id`. For pose or rig work, call it with `detail="manifest"`: one
+   read returns control names and their current local poses, so do not walk
+   `list_dags` + `get_transform` per control. Call `ping` alone only when
+   checking for a crash, or use `batch_call([...])` to combine several
+   reads into one round trip.
 
    If `has_document` is `false`, no session is open. Ask the user which
    `.dmx` to use, then call `open_session(path)` with an absolute path. Do
    not use `NewDocument`/`LoadMap` to open an existing scene: `NewDocument`
    creates a map-less session and `LoadMap` alone does not attach a map in
-   this build. See [docs/sessions.md](docs/sessions.md).
+   this build. If you do not know the path, or SFM is not running, call
+   `paths()` first: it returns `sfm.exe`, the sessions folder and recent
+   `.dmx` files without needing the bridge. See
+   [docs/sessions.md](docs/sessions.md).
 
 2. **Check prerequisites before spawning**
 
-   A session's map comes from the movie (`session.map`). To put a map in a
-   session, set the **active clip**'s `mapname` to `<mapname>`
-   (`session -> activeClip -> mapname`) **and** run the console command
-   `map <mapname>` (`run_console_command`). Both steps are required; either
-   one alone leaves the session map-less. Do not use `LoadMap` for this.
-   See [docs/sessions.md](docs/sessions.md).
+   A session's map comes from the movie (`session.map`). To load a map, call
+   `attach_map("<mapname>")`: it sets the active clip's `mapname`
+   (`session -> activeClip -> mapname`) inside an undo scope and runs the
+   console command `map <mapname>`. Wait for `session.map` to populate
+   before mutating; a first-time load can take tens of seconds. Do not
+   write `mapname` with bare `execute_python` (that is the unguarded-DME
+   undo assert) and do not use `LoadMap`. See
+   [docs/sessions.md](docs/sessions.md).
 
 3. **Save the scene before any changes**
 
-   Save the current session before the first mutation so existing work is
+   Save the current session before the new mutations so existing work is
    recoverable. If the change is large, possibly destructive, experimental, or could crash
    SFM, ask the user for approval to create a separate session backup first instead of saving
    in place.
+
+   Do not create a backup without user approval.
 
 4. **Discover before mutating**
 
@@ -128,14 +138,14 @@ sfm_bridge.py  --direct calls, main thread-->  sfm / sfmApp / vs / PySide
 - Request: one JSON object per line, `args` optional.
 
   ```json
-  {"tool": "ping", "args": {}}
+  { "tool": "ping", "args": {} }
   ```
 
 - Reply: exactly one line.
 
   ```json
   {"ok": true, "data": {}}
-  {"ok": false, "error": "...", "traceback": "..."}
+  {"ok": false, "error": "...", "error_code": "no_document", "traceback": "..."}
   ```
 
 - One connection may carry many requests; the Python 3 server keeps a single
@@ -157,6 +167,27 @@ sfm_bridge.py  --direct calls, main thread-->  sfm / sfmApp / vs / PySide
 - No authentication. Any local process that reaches the port can run tools,
   including `execute_python`. It binds loopback only; keep it that way.
 
+## Error recovery
+
+Bridge failures carry an `error_code`; the server formats them as
+`ERROR[code]: message`. Match the code, not the text:
+
+| code                  | meaning                   | recovery                                                            |
+| --------------------- | ------------------------- | ------------------------------------------------------------------- |
+| `no_document`         | no session open           | ask which `.dmx`, then `open_session(path)`                         |
+| `not_found`           | bad dag/set/material name | re-read `scene_snapshot(detail="manifest")`; do not guess           |
+| `invalid_argument`    | bad parameter             | fix the argument; do not retry unchanged                            |
+| `unknown_tool`        | stale tool list           | reconnect the MCP client/server                                     |
+| `bridge_timeout`      | main thread blocked       | `ping` once; if it also fails, check the SFM process; do not repeat |
+| `bridge_down`         | socket refused/closed     | start SFM or reload the bridge; do not repeat                       |
+| `bridge_bad_response` | protocol corruption       | reload the bridge                                                   |
+
+Never repeat an identical call. A retry is valid only after the input or
+the environment changed. If two calls in a row fail the same way, stop and
+report the blocker instead of probing further. Compare
+`scene_snapshot().state_id` to tell whether the scene changed; do not
+re-read the whole scene to check.
+
 ## Opening a different session
 
 Ask before discarding unsaved work. Verify the switch with `scene_snapshot()` (its `session` field) and `ping`.
@@ -164,37 +195,47 @@ Full details are in [Sessions](docs/sessions.md).
 
 ## Tool choice map
 
-| Goal                           | Tool                                                                       |
-| ------------------------------ | -------------------------------------------------------------------------- |
-| One-call overview              | `scene_snapshot`, `batch_call` (read-only ops in one round trip)           |
-| Tool documentation             | `help(topic)`; `docs(topic)` for AGENTS.md, skills and reference docs      |
-| Health / version               | `ping`                                                                     |
-| Session and shot details       | `scene_snapshot()` (`session` field, including `session.map`)              |
-| Open a session                 | `open_session(path)` (absolute `.dmx`; discards unsaved changes)           |
-| Find animation sets and DAGs   | `scene_snapshot()`, `list_dags(filter=..., limit=...)`, `find_dag`          |
-| Read current local transform   | `get_transform`                                                            |
-| Key a single pose              | `move`, `rotate`, or `animate(op=..., anchors="frame:...")`                 |
-| Key over time                  | `animate(op="rot"|"pos"|"value", anchors=...)`, `animate_batch` (add `verify=true` to sample in the same call) |
-| Read a logged pose             | `read_pos`, `read_rot`                                                     |
-| Check log health               | `audit_anim`                                                               |
-| Face flexes                    | `set_flex`, `get_flex`                                                     |
-| Bodygroups                     | `bodygroup_ops` (`list`, `set`)                                            |
-| Material overrides / skins     | `material_ops` (`list_*`, `set_*`, `clear_overrides`)                      |
-| Animatable material params     | `execute_python` + `tools/material_anim.py` (pattern in docs/materials.md) |
-| Native rig menu                | `apply_native_rig`, `anim_set_select_status`                               |
-| Create / clone models          | `create_model`, `spawn_model`                                              |
-| Cameras and lights             | `spawn_camera`, `spawn_light`                                              |
-| List or remove elements        | `list_elements(kind=...)`, `remove_element(kind, name)`                    |
-| Game commands                  | `run_console_command`                                                      |
-| Launch SFM                     | `launch_sfm`                                                               |
-| Open another running session   | `execute_python` + `sfmApp.OpenDocument(filename=...)`                     |
-| Last resort only               | `execute_python`                                                           |
+| Goal                         | Tool                                                                       |
+| ---------------------------- | -------------------------------------------------------------------------- | ----- | ------------------------------------------------------------------------------------ |
+| One-call overview            | `scene_snapshot`, `batch_call` (read-only ops in one round trip)           |
+| Controls + current pose      | `scene_snapshot(detail="manifest")` (names and local poses, one call)      |
+| Tool documentation           | `help(topic)`; `docs(topic)` for AGENTS.md, skills and reference docs      |
+| Health / version             | `ping`                                                                     |
+| SFM install / sessions       | `paths()` (works without SFM or the bridge)                                |
+| Session and shot details     | `scene_snapshot()` (`session` field, including `session.map`)              |
+| Open a session               | `open_session(path)` (absolute `.dmx`; discards unsaved changes)           |
+| Load a map                   | `attach_map(mapname)` (guarded `mapname` + `map`; then wait)               |
+| Find animation sets and DAGs | `scene_snapshot()`, `list_dags(filter=..., limit=...)`, `find_dag`         |
+| Read current local transform | `get_transform`, or `scene_snapshot(detail="manifest")` for many controls  |
+| Key a single pose            | `move`, `rotate`, or `animate(op=..., anchors="frame:...")`                |
+| Key over time                | `animate(op="rot"                                                          | "pos" | "value", anchors=...)`, `animate_batch`(add`verify=true` to sample in the same call) |
+| Read a logged pose           | `read_pos`, `read_rot`                                                     |
+| Check log health             | `audit_anim`                                                               |
+| Face flexes                  | `set_flex`, `get_flex`                                                     |
+| Bodygroups                   | `bodygroup_ops` (`list`, `set`)                                            |
+| Material overrides / skins   | `material_ops` (`list_*`, `set_*`, `clear_overrides`)                      |
+| Animatable material params   | `execute_python` + `tools/material_anim.py` (pattern in docs/materials.md) |
+| Native rig menu              | `apply_native_rig`, `anim_set_select_status`                               |
+| Create / clone models        | `create_model`, `spawn_model`                                              |
+| Cameras and lights           | `spawn_camera`, `spawn_light`                                              |
+| List or remove elements      | `list_elements(kind=...)`, `remove_element(kind, name)`                    |
+| Game commands                | `run_console_command`                                                      |
+| Launch SFM                   | `launch_sfm`                                                               |
+| Open another running session | `execute_python` + `sfmApp.OpenDocument(filename=...)`                     |
+| Last resort only             | `execute_python`                                                           |
 
 If a tool definition changes, reconnect the MCP server so the client rebuilds
 its tool list.
 
 ## Safety rules
 
+- **Never mutate DME without an undo scope.** A bare `SetValue`,
+  `CreateElement`, `AddAttribute` or control write asserts the undo system
+  and exits SFM (crashes #3, #10, #12, #14). Use a dedicated tool. If a
+  one-off really needs `execute_python`, hold
+  `guard = vs.CUndoScopeGuard("sfm-mcp: ...")` for the whole mutation and
+  `del guard` in `finally`. This includes the `mapname` write used to load
+  a map; prefer `attach_map`.
 - Save the scene before making changes. For large, destructive, or
   crash-prone changes, ask for approval to create a session backup first.
   Never overwrite a session the user said to leave unsaved.
@@ -265,15 +306,17 @@ first, then trigger the mouse tool.
 
 ## Crash handling
 
-A failed bridge call may still leave SFM dead. If the bridge drops:
+A failed bridge call may still leave SFM dead. This is a stop condition, not
+a triage task:
 
 1. Call `ping` once to confirm.
-2. Check `Get-Process -Name sfm`.
-3. List recent `*.mdmp` files under the SFM game directory.
-4. Triage with `python tools/analyze_mdmp.py <dump.mdmp>`.
-5. Do not replay uncertain analysis. Do not restart and immediately repeat the
-   same failing call.
-6. Ask user for approval to run SFM with the last opened session.
+2. Check `Get-Process -Name sfm` once. No process means SFM is gone.
+3. Do not replay the failed call and do not rerun the same probe unchanged.
+4. Tell the user SFM died and ask before relaunching. A saved session is the
+   only rollback point; anything unsaved is lost.
+
+Dump analysis (`tools/analyze_mdmp.py`) is a user/developer option, not part
+of the agent workflow. Prevent the next crash with `sfm-fatal-patterns`.
 
 ## Installer and runtime notes
 

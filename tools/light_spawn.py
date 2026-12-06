@@ -93,17 +93,219 @@ def _quat_from_to(base, direction):
     return (ax[0] * s, ax[1] * s, ax[2] * s, math.cos(half))
 
 
-def _make_anim_set(s, light, name, pos, rot):
-    """Create a fresh anim set that makes the light selectable in SFM."""
+# Native light controls and the real-value ranges SFM's own light animation
+# set uses. Values are stored as 0..1 sliders and rescaled by an expression
+# operator, exactly like the native UI-created light (verified against
+# testasdf2.dmx, converted with dmxconvert).
+LIGHT_PROPS = (
+    ("intensity", 0.0, 1000.0),
+    ("horizontalFOV", 10.0, 120.0),
+    ("verticalFOV", 10.0, 120.0),
+    ("radius", 0.0, 50.0),
+    ("shadowFilterSize", 0.0, 24.0),
+    ("minDistance", 1.0, 300.0),
+    ("maxDistance", 60.0, 3000.0),
+    ("constantAttenuation", 0.0, 1000.0),
+    ("linearAttenuation", 0.0, 1000.0),
+    ("quadraticAttenuation", 0.0, 3000.0),
+    ("shadowDepthBias", 0.0, 0.001),
+    ("shadowSlopeScaleDepthBias", 0.0, 10.0),
+    ("farZAtten", 0.0, 3000.0),
+    ("nearEdge", 0.0, 5.0),
+    ("farEdge", 0.0, 200.0),
+    ("cutOn", 0.0, 200.0),
+    ("cutOff", 0.0, 1200.0),
+    ("volumetricIntensity", 0.0, 10.0),
+    ("width", 0.0, 10.0),
+    ("edgeWidth", 0.0, 10.0),
+    ("height", 0.0, 10.0),
+    ("edgeHeight", 0.0, 10.0),
+)
+
+
+def _attr(light, name, default):
+    try:
+        if light.HasAttribute(name):
+            return light.GetAttribute(name).GetValue()
+    except Exception:
+        pass
+    return default
+
+
+def _norm_value(actual, lo, hi):
+    if hi <= lo:
+        return 0.0
+    return max(0.0, min(1.0, (float(actual) - lo) / (hi - lo)))
+
+
+def _register(aset, s, channel):
+    """Add a channel/operator to the animation set and its channels clip."""
+    if sfmUtils is None:
+        return
+    try:
+        sfmUtils.AddElementToRig(channel, aset)
+    except Exception:
+        pass
+    try:
+        clip = sfmUtils.GetChannelsClipForAnimSet(aset, s)
+        if clip is not None:
+            clip.channels.AddToTail(channel)
+    except Exception:
+        pass
+
+
+def _add_float_control(s, aset, group, light, prop, lo, hi, channels):
+    """Native two-channel control: slider -> rescale operator -> light attr."""
+    actual = _attr(light, prop, lo)
+    value = _norm_value(actual, lo, hi)
+
+    ctrl = aset.FindOrAddControl(prop, False)
+    if not ctrl.HasAttribute("value"):
+        ctrl.AddAttribute("value", vs.AT_FLOAT)
+    if not ctrl.HasAttribute("defaultValue"):
+        ctrl.AddAttribute("defaultValue", vs.AT_FLOAT)
+    ctrl.SetValue("value", value)
+    ctrl.SetValue("defaultValue", value)
+    group.AddControl(ctrl)
+
+    op = vs.CreateElement("DmeExpressionOperator", prop + "_rescale",
+                          s.GetFileId())
+    op.SetValue("expr", "lerp(value, lo, hi)")
+    op.SetValue("value", value)
+    op.SetValue("lo", float(lo))
+    op.SetValue("hi", float(hi))
+    op.SetValue("result", float(actual))
+    aset.AddOperator(op)
+    if sfmUtils is not None:
+        try:
+            sfmUtils.AddElementToRig(op, aset)
+        except Exception:
+            pass
+
+    ch = vs.CreateElement("DmeChannel", prop, s.GetFileId())
+    log = vs.CreateElement("DmeFloatLog", "float log", s.GetFileId())
+    ch.SetLog(log)
+    ch.SetValue("fromElement", ctrl)
+    ch.SetValue("fromAttribute", "value")
+    ch.SetValue("toElement", op)
+    ch.SetValue("toAttribute", "value")
+    ch.SetValue("mode", 3)
+    ctrl.SetValue("channel", ch)
+    _register(aset, s, ch)
+    channels.append(ch)
+
+    scaled = vs.CreateElement("DmeChannel", "scaled_" + prop + "_channel",
+                              s.GetFileId())
+    slog = vs.CreateElement("DmeFloatLog", "float log", s.GetFileId())
+    scaled.SetLog(slog)
+    scaled.SetValue("fromElement", op)
+    scaled.SetValue("fromAttribute", "result")
+    scaled.SetValue("toElement", light)
+    scaled.SetValue("toAttribute", prop)
+    scaled.SetValue("mode", 1)
+    _register(aset, s, scaled)
+    channels.append(scaled)
+
+
+def _add_direct_control(s, aset, group, light, prop, channels):
+    """0..1 control wired straight to the light attribute (ambientIntensity)."""
+    actual = float(_attr(light, prop, 0.0))
+    ctrl = aset.FindOrAddControl(prop, False)
+    if not ctrl.HasAttribute("value"):
+        ctrl.AddAttribute("value", vs.AT_FLOAT)
+    if not ctrl.HasAttribute("defaultValue"):
+        ctrl.AddAttribute("defaultValue", vs.AT_FLOAT)
+    ctrl.SetValue("value", actual)
+    ctrl.SetValue("defaultValue", actual)
+    group.AddControl(ctrl)
+
+    ch = vs.CreateElement("DmeChannel", prop, s.GetFileId())
+    log = vs.CreateElement("DmeFloatLog", "float log", s.GetFileId())
+    ch.SetLog(log)
+    ch.SetValue("fromElement", ctrl)
+    ch.SetValue("fromAttribute", "value")
+    ch.SetValue("toElement", light)
+    ch.SetValue("toAttribute", prop)
+    ch.SetValue("mode", 3)
+    ctrl.SetValue("channel", ch)
+    _register(aset, s, ch)
+    channels.append(ch)
+
+
+def _add_color_control(s, aset, group, light, color, channels):
+    """Native RGBA control pack: four sliders -> DmePackColorOperator -> color."""
+    values = [int(color[0]), int(color[1]), int(color[2])]
+    values.append(int(color[3]) if len(color) > 3 else 255)
+
+    pack = vs.CreateElement("DmePackColorOperator", "color_pack",
+                            s.GetFileId())
+    pack.SetValue("red", values[0] / 255.0)
+    pack.SetValue("green", values[1] / 255.0)
+    pack.SetValue("blue", values[2] / 255.0)
+    pack.SetValue("alpha", values[3] / 255.0)
+    pack.SetValue("color", vs.Color(values[0], values[1], values[2],
+                                    values[3]))
+    aset.AddOperator(pack)
+    if sfmUtils is not None:
+        try:
+            sfmUtils.AddElementToRig(pack, aset)
+        except Exception:
+            pass
+
+    for key, value in (("red", values[0]), ("green", values[1]),
+                       ("blue", values[2]), ("alpha", values[3])):
+        prop = "color_" + key
+        ctrl = aset.FindOrAddControl(prop, False)
+        if not ctrl.HasAttribute("value"):
+            ctrl.AddAttribute("value", vs.AT_FLOAT)
+        if not ctrl.HasAttribute("defaultValue"):
+            ctrl.AddAttribute("defaultValue", vs.AT_FLOAT)
+        ctrl.SetValue("value", value / 255.0)
+        ctrl.SetValue("defaultValue", value / 255.0)
+        group.AddControl(ctrl)
+
+        ch = vs.CreateElement("DmeChannel", prop, s.GetFileId())
+        log = vs.CreateElement("DmeFloatLog", "float log", s.GetFileId())
+        ch.SetLog(log)
+        ch.SetValue("fromElement", ctrl)
+        ch.SetValue("fromAttribute", "value")
+        ch.SetValue("toElement", pack)
+        ch.SetValue("toAttribute", key)
+        ch.SetValue("mode", 3)
+        ctrl.SetValue("channel", ch)
+        _register(aset, s, ch)
+        channels.append(ch)
+
+    out = vs.CreateElement("DmeChannel", str(light.GetName()) +
+                           "_color_channel", s.GetFileId())
+    log = vs.CreateElement("DmeColorLog", "color log", s.GetFileId())
+    out.SetLog(log)
+    out.SetValue("fromElement", pack)
+    out.SetValue("fromAttribute", "color")
+    out.SetValue("toElement", light)
+    out.SetValue("toAttribute", "color")
+    out.SetValue("mode", 1)
+    _register(aset, s, out)
+    channels.append(out)
+
+
+def _make_anim_set(s, light, name, pos, rot, color):
+    """Create a fresh anim set with transform, light settings and color."""
     aset = vs.CreateElement("DmeAnimationSet", name, s.GetFileId())
     s.animationSets.AddToTail(aset)
     if not aset.HasAttribute("light"):
         aset.AddAttribute("light", vs.AT_ELEMENT)
     aset.SetValue("light", light)
 
+    root = aset.GetRootControlGroup()
+    allg = vs.CreateElement("DmeControlGroup", "all", s.GetFileId())
+    root.children.AddToTail(allg)
+
     tc = vs.CreateElement("DmeTransformControl", "transform", s.GetFileId())
     aset.AddControl(tc)
-    aset.GetRootControlGroup().AddControl(tc)
+    allg.AddControl(tc)
+
+    channels = []
 
     def make_channel(cname, log_type, log_name, to_attr, value):
         ch = vs.CreateElement("DmeChannel", cname, s.GetFileId())
@@ -112,17 +314,8 @@ def _make_anim_set(s, light, name, pos, rot):
         log.SetKey(vs.DmeTime_t(0), value)
         ch.toElement = light.transform
         ch.toAttribute = to_attr
-        if sfmUtils is not None:
-            try:
-                sfmUtils.AddElementToRig(ch, aset)
-            except Exception:
-                pass
-            try:
-                clip = sfmUtils.GetChannelsClipForAnimSet(aset, s)
-                if clip is not None:
-                    clip.channels.AddToTail(ch)
-            except Exception:
-                pass
+        _register(aset, s, ch)
+        channels.append(ch)
         return ch
 
     pc = make_channel("transform_pos", "DmeVector3Log", "vector3 log",
@@ -136,6 +329,11 @@ def _make_anim_set(s, light, name, pos, rot):
         tc.SetDefaultOrientation(rot)
     except Exception:
         pass
+
+    for prop, lo, hi in LIGHT_PROPS:
+        _add_float_control(s, aset, allg, light, prop, lo, hi, channels)
+    _add_direct_control(s, aset, allg, light, "ambientIntensity", channels)
+    _add_color_control(s, aset, allg, light, color, channels)
     return aset
 
 
@@ -177,7 +375,7 @@ def spawn_light(name, color=(255, 0, 0, 255), position=None,
                                int(color[3]) if len(color) > 3 else 255)
         light.transform.GetAttribute("position").SetValue(pos)
         light.transform.GetAttribute("orientation").SetValue(rot)
-        aset = _make_anim_set(s, light, name, pos, rot)
+        aset = _make_anim_set(s, light, name, pos, rot, color)
         refresh_report = refresh_native_element_visibility(name)
     finally:
         del guard
@@ -189,6 +387,7 @@ def spawn_light(name, color=(255, 0, 0, 255), position=None,
         "visible": str(light.visible),
         "anim_set": aset.GetName(),
         "controls": len(aset.controls),
+        "operators": len(aset.operators),
         "ui_refresh": refresh_report,
     }
 

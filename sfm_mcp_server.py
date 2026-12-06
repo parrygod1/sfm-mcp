@@ -74,15 +74,39 @@ def _load_config():
     return cfg
 
 
+def _infer_game_dir():
+    """Infer the game folder from a Workshop install.
+
+    Workshop installs live at <game>\\workshop\\sfm_mcp, so the game folder is
+    three levels up. This is only a fallback when config.py has no
+    SFM_GAME_DIR; the repo checkout cannot be inferred this way.
+    """
+    candidate = os.path.dirname(os.path.dirname(os.path.dirname(_HERE)))
+    if os.path.isfile(os.path.join(candidate, "sfm.exe")):
+        return candidate
+    return ""
+
+
 _CFG = _load_config()
-SFM_EXE = _CFG.get("SFM_EXE")
-SFM_GAME_DIR = _CFG.get("SFM_GAME_DIR")
+SFM_GAME_DIR = _CFG.get("SFM_GAME_DIR") or _infer_game_dir()
+SFM_EXE = _CFG.get("SFM_EXE") or (
+    os.path.join(SFM_GAME_DIR, "sfm.exe") if SFM_GAME_DIR else "")
 DEFAULT_SESSION = _CFG.get("SFM_SESSION")
+_GAME_SOURCE = ("config" if _CFG.get("SFM_GAME_DIR")
+                else ("inferred" if SFM_GAME_DIR else "missing"))
 
 BRIDGE_HOST = "127.0.0.1"
 BRIDGE_PORT = 7250
 CONNECT_TIMEOUT = 5.0
 REQUEST_TIMEOUT = 130.0  # > bridge main-thread timeout (120s)
+
+
+class _BridgeError(RuntimeError):
+    """Bridge failure with a recovery code (bridge_down, bridge_timeout...)."""
+
+    def __init__(self, code, message):
+        RuntimeError.__init__(self, message)
+        self.code = code
 
 
 def _current_bridge_port():
@@ -106,6 +130,40 @@ def _current_bridge_port():
     return BRIDGE_PORT
 
 
+def _sessions_dir():
+    if not SFM_GAME_DIR:
+        return ""
+    return os.path.join(SFM_GAME_DIR, "usermod", "elements", "sessions")
+
+
+def _paths_payload():
+    """Machine-local paths and recent sessions, readable without SFM."""
+    sessions_dir = _sessions_dir()
+    sessions = []
+    if sessions_dir and os.path.isdir(sessions_dir):
+        try:
+            names = [name for name in os.listdir(sessions_dir)
+                     if name.lower().endswith(".dmx")]
+            names.sort(key=lambda name: os.path.getmtime(
+                os.path.join(sessions_dir, name)), reverse=True)
+            sessions = names[:20]
+        except Exception:
+            sessions = []
+    return {
+        "sfm_game_dir": SFM_GAME_DIR or "",
+        "sfm_exe": SFM_EXE or "",
+        "sfm_exe_exists": bool(SFM_EXE and os.path.isfile(SFM_EXE)),
+        "sessions_dir": sessions_dir,
+        "sessions": sessions,
+        "default_session": DEFAULT_SESSION or "",
+        "default_session_exists": bool(
+            DEFAULT_SESSION and os.path.isfile(DEFAULT_SESSION)),
+        "addon_dir": _HERE,
+        "state_dir": _state_dir(),
+        "source": _GAME_SOURCE,
+    }
+
+
 def _runtime_version():
     try:
         with open(os.path.join(_HERE, "version.json"), "r",
@@ -115,17 +173,32 @@ def _runtime_version():
         return "0.0.0"
 
 
-INSTRUCTIONS = """Source Filmmaker control bridge (36 tools).
+INSTRUCTIONS = """Source Filmmaker control bridge (38 tools).
 
 Prerequisites: SFM running with a session open and the bridge active
 (auto-started by the Workshop addon, or execfile(r"<MCP_HOME>\\sfm_bridge.py")).
 
-Call `ping` first. If `has_document` is false, ask the user which .dmx
-session to open and call `open_session(path)`; do not use NewDocument to
-open an existing scene. Open with `scene_snapshot()` or `batch_call([...])`
-instead of long discovery chains. Before scene work, call `docs("agents")`
-and load the matching skill from `docs()`. Use `help(topic)` for individual
-tool docs. Safety rules: AGENTS.md. `get_transform` is LOCAL space;
+If SFM is not running or you do not know the install path, call `paths()`
+first: it returns sfm.exe, the sessions folder and recent .dmx files
+without needing the bridge. Call `ping` next. If `has_document` is false,
+ask the user which .dmx session to open and call `open_session(path)`; do
+not use NewDocument to open an existing scene. To load a map, call
+`attach_map(mapname)`: it guards the `mapname` DME write and runs the
+`map` command. Wait for `session.map` to populate before mutating; a
+first-time map load can take tens of seconds. Start with
+`scene_snapshot()`; add `detail="manifest"` when you need control names
+and current poses in one read (do not walk list_dags + get_transform for a
+whole rig).
+
+Errors are prefixed `ERROR[code]:`. `no_document` -> open_session;
+`not_found` -> re-read the manifest; `bridge_timeout`/`bridge_down` ->
+check SFM once, then report the blocker. Never repeat an unchanged call.
+`get_transform` and the manifest are LOCAL space; `session.map` comes from
+the movie, not the shot.
+
+Docs: `docs()` lists topics; read a skill only for the task at hand
+(`docs("skill:<id>")`). You do not need `docs("agents")` before scene
+work. `help(topic)` documents one tool. Safety rules: AGENTS.md.
 `apply_native_rig` takes control of the mouse and needs approval.
 """
 
@@ -174,9 +247,11 @@ def _bridge_socket():
                 _BRIDGE_SOCK.settimeout(REQUEST_TIMEOUT)
             except Exception:
                 _BRIDGE_SOCK = None
-                raise RuntimeError(
-                    "SFM bridge not reachable on %s:%d. Start SFM, open a "
-                    "session, then run in SFM's Script Editor: "
+                raise _BridgeError(
+                    "bridge_down",
+                    "SFM bridge not reachable on %s:%d. Call paths() for "
+                    "the SFM install and sessions, then start SFM, open a "
+                    "session, and run in SFM's Script Editor: "
                     "execfile(r'<MCP_HOME>\\sfm_bridge.py')"
                     % (BRIDGE_HOST, _current_bridge_port()))
         return _BRIDGE_SOCK
@@ -211,25 +286,48 @@ def _call(tool, **args):
         # exchange is serialized (RLock so nested _bridge_socket() and
         # _close_bridge_socket() calls are safe).
         with _SOCK_LOCK:
-            sock = _bridge_socket()
             try:
+                sock = _bridge_socket()
                 sock.sendall(payload)
                 with sock.makefile("r") as stream:
                     line = stream.readline()
-                if not line:
-                    raise RuntimeError(
-                        "bridge closed the connection without a response")
-                break
+            except socket.timeout:
+                # The request may already have run on SFM's main thread.
+                # Retrying an unchanged timeout doubles the hang and can
+                # duplicate a write, so fail fast with a typed error.
+                _close_bridge_socket()
+                raise _BridgeError(
+                    "bridge_timeout",
+                    "SFM bridge did not answer in %ss. Do not repeat the "
+                    "same call; check that SFM is responsive, then retry "
+                    "once." % int(REQUEST_TIMEOUT))
+            except _BridgeError:
+                _close_bridge_socket()
+                if attempt:
+                    raise
+                continue
             except Exception as exc:
                 _close_bridge_socket()
                 if attempt:
-                    raise RuntimeError(
+                    raise _BridgeError(
+                        "bridge_down",
                         "SFM bridge connection failed on %s:%d: %s"
                         % (BRIDGE_HOST, _current_bridge_port(), exc))
+                continue
+            if not line:
+                _close_bridge_socket()
+                if attempt:
+                    raise _BridgeError(
+                        "bridge_down",
+                        "bridge closed the connection without a response")
+                continue
+            break
     try:
         resp = json.loads(line)
     except Exception:
-        raise RuntimeError("bridge returned invalid JSON: %r" % line[:200])
+        raise _BridgeError(
+            "bridge_bad_response",
+            "bridge returned invalid JSON: %r" % line[:200])
     if not resp.get("ok"):
         msg = resp.get("error", "unknown bridge error")
         tb = resp.get("traceback")
@@ -237,7 +335,7 @@ def _call(tool, **args):
             _log_tool_error(tool, msg, tb)
         if os.environ.get("SFM_MCP_DEBUG", ""):
             msg = "%s\n%s" % (msg, tb)
-        raise RuntimeError(msg)
+        raise _BridgeError(resp.get("error_code") or "tool_error", msg)
     data = resp.get("data")
     if tool in _CACHEABLE:
         _RESULT_CACHE[key] = (time.time(), data)
@@ -250,6 +348,9 @@ def _call_str(tool, **args):
     ok = True
     try:
         text = json.dumps(_call(tool, **args), separators=(",", ":"))
+    except _BridgeError as e:
+        text = "ERROR[%s]: %s" % (e.code, e)
+        ok = False
     except Exception as e:
         text = "ERROR: %s" % e
         ok = False
@@ -267,8 +368,10 @@ TOOL_HELP = {}
 _SHORT = {
     "help": "Full docs for one tool/op; help() lists all topics.",
     "batch_call": "Run several read-only bridge ops in ONE call. ops=JSON list.",
-    "scene_snapshot": "One-call overview: health, session, sets, counts, filtered dags.",
+    "scene_snapshot": "Overview: health, session, sets, counts, dags. detail=manifest adds poses.",
     "ping": "Check bridge health and whether a session is open. Call first.",
+    "paths": "SFM install, sfm.exe, sessions folder and recent .dmx files. Works without SFM.",
+    "attach_map": "Attach a map safely: guarded mapname + `map`; wait for session.map.",
     "list_dags": "List control/dag names; filter/kinds/limit/count_only supported.",
     "find_dag": "Resolve one control/dag by name within an animation set.",
     "select": "Select controls/dags by name (prefer transform controls).",
@@ -324,6 +427,14 @@ def ping() -> str:
 
 
 @_tool()
+def paths() -> str:
+    """Return the SFM install, sfm.exe, sessions folder and recent .dmx
+    sessions. Works without the bridge (SFM may be closed); use it to build
+    absolute paths for open_session() and launch_sfm()."""
+    return json.dumps(_paths_payload(), separators=(",", ":"))
+
+
+@_tool()
 def open_session(path: str) -> str:
     """Open a .dmx session by absolute path.
 
@@ -332,6 +443,19 @@ def open_session(path: str) -> str:
     returned has_document/movie_name/map fields (or scene_snapshot()).
     """
     return _call_str("open_session", path=path)
+
+
+@_tool()
+def attach_map(mapname: str) -> str:
+    """Attach a map to the current session safely.
+
+    Sets the active clip's `mapname` inside an undo scope, then runs the
+    console command `map <mapname>`. A first-time load can take tens of
+    seconds: wait and poll `scene_snapshot().session.map` before mutating.
+    Never write `mapname` with bare `execute_python`; an unguarded DME write
+    asserts the undo system and kills SFM.
+    """
+    return _call_str("attach_map", mapname=mapname)
 
 
 @_tool()
@@ -494,14 +618,17 @@ def launch_sfm(session: str = "") -> str:
     port 7250 once). The agent must ask the user for approval before
     calling this (standing rule)."""
     if not SFM_EXE or not os.path.isfile(SFM_EXE):
-        return ("ERROR: sfm.exe not configured - set SFM_EXE in config.py "
-                "(see config.example.py)")
+        return ("ERROR: sfm.exe not found. Call paths() for the detected "
+                "install; if it is empty, set SFM_GAME_DIR in config.py "
+                "(see config.example.py).")
     sess = session or DEFAULT_SESSION
     if not sess:
-        return ("ERROR: no session configured - set DEFAULT_SESSION in "
-                "config.py (see config.example.py)")
+        return ("ERROR: no session configured. Call paths() to list the "
+                "sessions folder, then pass session=<absolute .dmx path>; "
+                "or set DEFAULT_SESSION in config.py.")
     if not os.path.isfile(sess):
-        return "ERROR: session file not found: %s" % sess
+        return ("ERROR: session file not found: %s. Call paths() to list "
+                "available .dmx files." % sess)
     try:
         out = subprocess.run(
             ["tasklist", "/FI", "IMAGENAME eq sfm.exe"],
@@ -748,10 +875,19 @@ def batch_call(ops: str, stop_on_error: bool = False) -> str:
 
 
 @_tool()
-def scene_snapshot(filter: str = "", limit: int = 20) -> str:
+def scene_snapshot(filter: str = "", limit: int = 20,
+                   detail: str = "summary") -> str:
     """One-call overview: health, session, animation sets, element counts,
-    and up to `limit` dag names matching `filter` (substring)."""
-    return _call_str("scene_snapshot", filter=filter, limit=limit)
+    and up to `limit` dag names matching `filter` (substring).
+
+    detail="manifest" also returns every control with its current local
+    position/orientation (capped at 200), so you can start posing without
+    a list_dags + get_transform walk. detail="pose" limits that manifest
+    to the current animation set. Results include `state_id` (changes with
+    document, head time, map and element counts) and `counts.scope`.
+    """
+    return _call_str("scene_snapshot", filter=filter, limit=limit,
+                     detail=detail)
 
 
 # Requires approval: this tool takes control of the mouse. Details in docs.

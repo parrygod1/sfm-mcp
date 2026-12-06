@@ -51,6 +51,17 @@ The game folder stays Steam-owned; the installer writes nothing there.
 | `%LOCALAPPDATA%\SFM-MCP\mcp-connection.json` | installer | Client snippet |
 | `%LOCALAPPDATA%\SFM-MCP\logs\` | runtime | Bridge, autorun, usage and install logs |
 
+The MCP server reads `config.py` at startup and exposes the machine paths
+through the `paths()` tool, which works even when SFM is closed:
+`sfm_game_dir`, `sfm_exe`, `sessions_dir`, the 20 most recent `.dmx`
+sessions, `default_session`, `addon_dir` and `state_dir`. An agent uses it
+to build absolute paths for `open_session()` and `launch_sfm()`.
+
+If `SFM_GAME_DIR` is missing, a Workshop install infers the game folder
+from its own location (`game\workshop\sfm_mcp` -> `game`). A development
+checkout has no such relationship, so set `SFM_GAME_DIR` in the repo
+`config.py` (copy `config.example.py`).
+
 ## Updates
 
 Steam updates the addon in place. The next SFM launch runs the new bridge,

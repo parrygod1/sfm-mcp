@@ -275,8 +275,9 @@ one undo scope.
   3. `set_control_value` changes a value, and `read_param_values` shows the
      new value on every material after a frame pump.
   4. The slider is visible in the Animation Set Editor, in the named group.
-  5. Save is not needed to test it; if SFM crashes, stop and triage (see
-     `docs/crash-forensics.md`).
+  5. Save is not needed to test it; if SFM crashes, stop and do not replay
+     the call. The preventive list is in `sfm-fatal-patterns`; incident
+     history is in `docs/crash-forensics.md`.
 - **Limits that apply to every kind:**
   - Shader-combo keys (`$cloakpassenabled`, `$emissiveblendenabled`, ...)
     must come from the VMT. A control cannot enable them, and runtime writes

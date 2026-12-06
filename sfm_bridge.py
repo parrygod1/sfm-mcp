@@ -31,6 +31,7 @@ Verified API references (against this SFM install's own wrappers):
 
 from __future__ import print_function
 
+import hashlib
 import json
 import math
 import os
@@ -86,6 +87,19 @@ HOST = "127.0.0.1"
 PORT = 7250
 POLL_MS = 20            # QTimer interval that pumps the work queue
 REQUEST_TIMEOUT = 120.0  # seconds a socket thread waits for the main thread
+
+
+class ToolError(Exception):
+    """Tool failure carrying a machine-readable error code.
+
+    Codes let the agent pick a recovery instead of guessing: no_document,
+    not_found, invalid_argument, tool_error. See AGENTS.md.
+    """
+
+    def __init__(self, code, message, data=None):
+        Exception.__init__(self, message)
+        self.code = code
+        self.data = data
 
 
 def _state_dir():
@@ -342,6 +356,10 @@ def t_session_info():
     safe("movie_name", lambda: _name_or_none(sfmApp.GetMovie()))
     safe("map", lambda: (
         sfmApp.GetMovie().GetMapName() if sfmApp.GetMovie() else ""))
+    # The map is stored on the movie, not on the shot. Say so in the result
+    # so an empty shot mapname is not read as "no map".
+    if "map" in info and not str(info["map"]).startswith("error:"):
+        info["map_source"] = "movie"
     safe("current_shot", lambda: _name_or_none(sfmApp.GetShotAtCurrentTime()))
     safe("shots", lambda: [
         {"name": _name_or_none(s), "type": _type_or_none(s)}
@@ -369,6 +387,51 @@ def t_open_session(path):
     return info
 
 
+def t_attach_map(mapname):
+    """Attach a map to the active clip and load it.
+
+    The `mapname` write is a DME mutation and MUST stay inside an undo
+    scope; a bare write is the crash #3/#10/#12/#14 class. The console
+    `map` command starts the load, which can take tens of seconds on a
+    first load; callers poll session.map before mutating.
+    """
+    mapname = str(mapname or "").strip()
+    if not mapname:
+        raise ValueError("mapname required")
+    # The clip stores "<map>.bsp"; the console command takes "<map>".
+    base = mapname[:-4] if mapname.lower().endswith(".bsp") else mapname
+    attr_value = base + ".bsp"
+    if not sfmApp.HasDocument():
+        raise ToolError(
+            "no_document",
+            "no document open; call open_session(path) first")
+    if vs is None:
+        raise RuntimeError("vs module unavailable; cannot guard the map write")
+    shot = sfmApp.GetShotAtCurrentTime()
+    if shot is None:
+        shots = sfmApp.GetShots() or []
+        shot = shots[0] if shots else None
+    if shot is None:
+        raise RuntimeError("no active clip/shot in this session")
+    guard = vs.CUndoScopeGuard("sfm-mcp: attach map " + base)
+    try:
+        if not shot.HasAttribute("mapname"):
+            shot.AddAttribute("mapname", vs.AT_STRING)
+        shot.SetValue("mapname", attr_value)
+    finally:
+        del guard
+    sfmApp.ExecuteGameCommand("map " + base)
+    movie = sfmApp.GetMovie()
+    return {
+        "mapname": attr_value,
+        "command": "map " + base,
+        "map_now": movie.GetMapName() if movie else "",
+        "note": ("Map load started. A first-time load can take tens of "
+                 "seconds; poll scene_snapshot().session.map and do not "
+                 "mutate until it is populated."),
+    }
+
+
 # ---------------------------------------------------------------------------
 # v0.1.1: animation-set resolution via the element tree.
 #
@@ -391,7 +454,8 @@ def t_open_session(path):
 def _get_anim_sets():
     """All animation sets across shots: [(shot_name, set_name, element)]."""
     if not sfmApp.HasDocument():
-        raise RuntimeError(
+        raise ToolError(
+            "no_document",
             "no document open; call open_session(path) with an absolute "
             ".dmx path, or open a session in SFM first")
     out = []
@@ -582,7 +646,8 @@ def t_get_transform(name, anim_set=None):
     if el is None:
         raise ValueError("not found in animation set '%s': %s" %
                          (target.GetName(), name))
-    out = {"name": str(name), "type": el.GetTypeString(), "kind": kind}
+    out = {"name": str(name), "type": el.GetTypeString(), "kind": kind,
+           "space": "local"}
     out["position"] = _read_vec_attr(el, "valuePosition")
     if out["position"] is None:
         out["position"] = _read_vec_attr(el, "position")
@@ -1837,14 +1902,21 @@ def t_key_value(name, frame, value, anim_set=None, refresh_script=False):
 
 def t_read_rot(name, frame, anim_set=None):
     """Read logged orientation at a frame as Euler degrees."""
-    return _animate_ns()["read_rot"](str(name), int(frame),
-                                     **_anim_kwargs(anim_set, False))
+    out = _animate_ns()["read_rot"](str(name), int(frame),
+                                    **_anim_kwargs(anim_set, False))
+    if isinstance(out, dict):
+        out["units"] = "degrees"
+        out["space"] = "local"
+    return out
 
 
 def t_read_pos(name, frame, anim_set=None):
     """Read logged position at a frame."""
-    return _animate_ns()["read_pos"](str(name), int(frame),
-                                     **_anim_kwargs(anim_set, False))
+    out = _animate_ns()["read_pos"](str(name), int(frame),
+                                    **_anim_kwargs(anim_set, False))
+    if isinstance(out, dict):
+        out["space"] = "local"
+    return out
 
 
 def t_audit_anim(name, anim_set=None, max_frames=12, full=False):
@@ -1919,7 +1991,8 @@ def _cap_list(value, cap):
 def t_list_elements(kind="all", limit=50):
     """List scene models, lights and/or cameras in one compact response."""
     if not sfmApp.HasDocument():
-        raise RuntimeError(
+        raise ToolError(
+            "no_document",
             "no document open; call open_session(path) with an absolute "
             ".dmx path, or open a session in SFM first")
     kind = str(kind or "all").lower()
@@ -1933,6 +2006,9 @@ def t_list_elements(kind="all", limit=50):
         out["cameras"] = _cap_list(t_list_cameras(), cap)
     if not out:
         raise ValueError("kind must be all|model|light|camera (got %r)" % kind)
+    out["scope"] = "animation_sets"
+    out["note"] = ("session elements only; world/map geometry is not "
+                   "listed, so 0 is not proof the map is empty")
     return out
 
 
@@ -2014,7 +2090,8 @@ def t_batch_call(ops, stop_on_error=False):
         args = (item or {}).get("args") or {}
         if not _batch_read_allowed(name, args):
             out.append({"tool": name, "ok": False,
-                        "error": "not a read-only batch tool: %s" % name})
+                        "error": "not a read-only batch tool: %s" % name,
+                        "error_code": "not_batch_readable"})
             if stop_on_error:
                 break
             continue
@@ -2024,6 +2101,7 @@ def t_batch_call(ops, stop_on_error=False):
             entry["data"] = resp.get("data")
         else:
             entry["error"] = resp.get("error", "unknown error")
+            entry["error_code"] = resp.get("error_code", "tool_error")
             tb = resp.get("traceback")
             if tb:
                 _blog("batch_call %s failed: %s" % (name, tb))
@@ -2033,8 +2111,97 @@ def t_batch_call(ops, stop_on_error=False):
     return out
 
 
-def t_scene_snapshot(filter="", limit=20):
-    """Health + session + sets + counts + filtered dags in one compact read."""
+def _state_id(session, counts, sets):
+    """Compact token for "this scene at this moment".
+
+    Changes with the document, head time, map or element counts. Used only
+    to let the agent tell a cached read from a stale one; it is not a
+    content hash of every pose.
+    """
+    if not isinstance(session, dict):
+        session = {}
+    if not isinstance(counts, dict):
+        counts = {}
+    parts = [
+        str(session.get("movie_name") or ""),
+        str(session.get("head_time_frames") or ""),
+        str(session.get("map") or ""),
+        str(len(sets) if isinstance(sets, list) else "?"),
+    ]
+    for key in ("models", "lights", "cameras"):
+        parts.append(str(counts.get(key)))
+    raw = "|".join(parts)
+    return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:12]
+
+
+def _pose_fields(el):
+    """Position/orientation for one control, in local space."""
+    pos = _read_vec_attr(el, "valuePosition")
+    if pos is None:
+        pos = _read_vec_attr(el, "position")
+    ori = _read_vec_attr(el, "valueOrientation")
+    if ori is None:
+        ori = _read_vec_attr(el, "orientation")
+    return pos, ori
+
+
+def _scene_manifest(name_filter="", only_set="", cap=200):
+    """Controls and current pose for the session, in one retained read.
+
+    This is the discovery shortcut: names and pose together, so the agent
+    does not walk list_dags + get_transform one control at a time.
+    """
+    needle = str(name_filter or "").lower()
+    only = str(only_set or "")
+    sets_out = []
+    total = 0
+    returned = 0
+    truncated = False
+    for shot, sname, s in _get_anim_sets():
+        if only and sname != only:
+            continue
+        try:
+            items = list(s.controls)
+        except Exception:
+            try:
+                items = [s.controls[i] for i in range(s.controls.Count())]
+            except Exception:
+                items = []
+        total += len(items)
+        controls = []
+        for c in items:
+            cname = _name_or_none(c)
+            if needle and needle not in str(cname or "").lower():
+                continue
+            if returned >= cap:
+                truncated = True
+                break
+            info = _dag_info(c)
+            info["position"], info["orientation"] = _pose_fields(c)
+            controls.append(info)
+            returned += 1
+        sets_out.append({"shot": shot, "name": sname,
+                         "controls_total": len(items),
+                         "returned": len(controls),
+                         "controls": controls})
+        if truncated:
+            break
+    return {"space": "local", "filter": str(name_filter or ""),
+            "limit": cap, "returned": returned, "total_controls": total,
+            "truncated": truncated, "animation_sets": sets_out}
+
+
+def t_scene_snapshot(filter="", limit=20, detail="summary"):
+    """Health + session + sets + counts + filtered dags in one compact read.
+
+    detail="manifest" also returns every control with its current local
+    pose (position/orientation), so callers can start posing without a
+    list_dags + get_transform walk. detail="pose" restricts the manifest
+    to the current animation set. The manifest is capped at 200 controls.
+    """
+    detail = str(detail or "summary").lower()
+    if detail not in ("summary", "manifest", "pose"):
+        raise ValueError("detail must be summary|manifest|pose")
     out = {}
 
     def safe(key, fn):
@@ -2050,9 +2217,12 @@ def t_scene_snapshot(filter="", limit=20):
             "counts": None,
             "animation_sets": [],
             "dags": None,
+            "state_id": None,
+            "detail": detail,
             "next": (
-                "No document is open. Ask the user which .dmx session to "
-                "use, then call open_session(path) with an absolute path. "
+                "No document is open. Call paths() to list the sessions "
+                "folder, ask the user which .dmx to use, then call "
+                "open_session(path) with an absolute path. "
                 "NewDocument/LoadMap do not open an existing scene or "
                 "attach a map in this build."),
         }
@@ -2092,8 +2262,28 @@ def t_scene_snapshot(filter="", limit=20):
         return counts
 
     safe("counts", _counts)
-    safe("dags", lambda: t_list_dags(
-        None, limit=int(limit), filter=str(filter or "")))
+    if isinstance(out.get("counts"), dict):
+        out["counts"]["scope"] = "animation_set_elements"
+        out["counts"]["note"] = "not world/map geometry"
+    out["state_id"] = _state_id(out.get("session"), out.get("counts"), sets)
+    out["detail"] = detail
+
+    if detail in ("manifest", "pose"):
+        only = ""
+        if detail == "pose":
+            session = out.get("session")
+            if isinstance(session, dict):
+                only = str(session.get("current_animation_set") or "")
+            if not only and isinstance(sets, list) and sets:
+                only = str(sets[0].get("name") or "")
+        try:
+            out["manifest"] = _scene_manifest(
+                name_filter=filter, only_set=only)
+        except Exception as e:
+            out["manifest"] = "error: %s" % e
+    else:
+        safe("dags", lambda: t_list_dags(
+            None, limit=int(limit), filter=str(filter or "")))
     return out
 
 
@@ -2101,6 +2291,7 @@ TOOL_TABLE = {
     "ping": t_ping,
     "session_info": t_session_info,
     "open_session": t_open_session,
+    "attach_map": t_attach_map,
     "list_animation_sets": t_list_animation_sets,
     "list_dags": t_list_dags,
     "find_dag": t_find_dag,
@@ -2159,6 +2350,7 @@ def _execute(payload):
         return {
             "ok": False,
             "error": "unknown tool: %s" % tool,
+            "error_code": "unknown_tool",
             "available": sorted(TOOL_TABLE.keys()),
         }
     try:
@@ -2170,9 +2362,18 @@ def _execute(payload):
             "traceback": traceback.format_exc(),
         }
         code = getattr(e, "code", None)
+        if not code:
+            text = str(e).lower()
+            if "no document" in text:
+                code = "no_document"
+            elif isinstance(e, KeyError) or "not found" in text:
+                code = "not_found"
+            elif isinstance(e, ValueError):
+                code = "invalid_argument"
+            else:
+                code = "tool_error"
+        response["error_code"] = code
         data = getattr(e, "data", None)
-        if code:
-            response["error_code"] = code
         if data is not None:
             response["data"] = data
         return response
@@ -2183,7 +2384,8 @@ def _retry_deferred(payload, response_q, attempt):
     try:
         response = _execute(payload)
     except Exception:
-        response = {"ok": False, "error": traceback.format_exc()}
+        response = {"ok": False, "error": traceback.format_exc(),
+                    "error_code": "tool_error"}
     if (response.get("error_code") == "native_track_bootstrap_queued" and
             attempt < 3):
         QtCore.QTimer.singleShot(
@@ -2230,7 +2432,8 @@ class _Handler(SocketServer.StreamRequestHandler):
                 try:
                     payload = json.loads(line)
                 except Exception:
-                    resp = {"ok": False, "error": "invalid JSON request"}
+                    resp = {"ok": False, "error": "invalid JSON request",
+                            "error_code": "invalid_request"}
                 else:
                     response_q = Queue.Queue()
                     _WORK.put((payload, response_q))
@@ -2241,6 +2444,7 @@ class _Handler(SocketServer.StreamRequestHandler):
                             "ok": False,
                             "error": "bridge main-thread timeout (%ss) - SFM "
                                      "may be blocked or busy" % REQUEST_TIMEOUT,
+                            "error_code": "bridge_timeout",
                         }
                 try:
                     self.wfile.write(json.dumps(resp) + "\n")

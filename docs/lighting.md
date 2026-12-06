@@ -43,11 +43,30 @@ one `vs.CUndoScopeGuard`:
 4. Add an `light` attribute of type `vs.AT_ELEMENT` pointing at the light.
 5. Add a `DmeTransformControl` with `DmeVector3Log` / `DmeQuaternionLog`
    channels onto the light transform.
+6. Add the native light-setting controls, using the same two-channel +
+   `DmeExpressionOperator` rescale design as SFM's own lights:
+   `intensity`, `ambientIntensity`, `horizontalFOV`, `verticalFOV`,
+   `radius`, `shadowFilterSize`, `minDistance`, `maxDistance`,
+   `constantAttenuation`, `linearAttenuation`, `quadraticAttenuation`,
+   `shadowDepthBias`, `shadowSlopeScaleDepthBias`, `farZAtten`, `nearEdge`,
+   `farEdge`, `cutOn`, `cutOff`, `volumetricIntensity`, `width`,
+   `edgeWidth`, `height`, `edgeHeight`.
+7. Add RGBA color controls (`color_red` / `color_green` / `color_blue` /
+   `color_alpha`) feeding a `DmePackColorOperator` whose output drives the
+   light `color` attribute.
+
+`casts_shadows`, `uberlight` and `texture` stay element attributes; the
+native light animation set does not animate them. Set them at spawn time.
 
 No raw `visible` writes are performed. After creation the native Animation
 Set Editor eye-icon `CheckStateRole` is toggled off/on programmatically; this
 is the renderer notification that `ProcessEvents`, `MarkDirty` and playhead
 stepping do not provide.
+
+The ranges and control names come from a native light animation set
+(`testasdf2.dmx`, converted with `game\bin\dmxconvert.exe`), so the sliders
+match SFM's own light set. `spawn_light` returns `controls` and `operators`
+counts for verification.
 
 ## Caveats
 

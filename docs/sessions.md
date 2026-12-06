@@ -20,6 +20,11 @@ open_session(path)
 Pass an **absolute** path, e.g.
 `<game>\usermod\elements\sessions\testasdf2.dmx`.
 
+If you do not know the path, or SFM is not running, call `paths()` first.
+It returns `sfm_game_dir`, `sfm_exe`, `sessions_dir` and the 20 most recent
+`.dmx` files without needing the bridge. That is the reliable way to find
+the install when the server's `config.py` is the only source of truth.
+
 Do not use `NewDocument` to "open" an existing scene: it creates a new,
 map-less session and closes the current one.
 
@@ -51,18 +56,28 @@ sfmApp.GetMovie().GetMapName()      # e.g. "stage_big.bsp"
 
 ## Loading a map
 
-A map is set in two steps, and **both are required**:
+Use `attach_map("<mapname>")`. It performs both required steps inside one
+undo scope:
 
-1. Point the session's **active clip** at the map. Walk
-   `session -> activeClip -> mapname` and set `mapname` to `<mapname>.bsp`
-   (the active clip is the shot at the current time,
-   `sfmApp.GetShotAtCurrentTime()`).
-2. Run the console command `map <mapname>`:
-   `run_console_command("map <mapname>")`.
+1. Set the session's **active clip** `mapname` to `<mapname>.bsp` (the
+   `session -> activeClip -> mapname` path; the active clip is the shot at
+   the current time, `sfmApp.GetShotAtCurrentTime()`).
+2. Run the console command `map <mapname>` (without `.bsp`).
 
-The clip's `mapname` and the `map` argument must be the same name, `mapname` needs the `.bsp`
-extension. In the verified example the clip's `mapname` is `stage_big`, the command is
-`map stage_big`, and `session.map` then reports `stage_big.bsp`.
+`attach_map` accepts either form and normalizes it: pass `devland` or
+`devland.bsp`; the clip attribute gets `devland.bsp`, and the console gets
+`map devland`.
+
+The `mapname` write is a DME mutation. Doing it with bare `execute_python`
+(no `vs.CUndoScopeGuard`) asserts the undo system and kills SFM. Use the
+tool, or hold a guard around the write; never call
+`shot.SetValue("mapname", ...)` bare.
+
+**Wait for the load.** A first-time map load can take tens of seconds while
+the map and its assets mount. `attach_map` returns immediately; poll
+`scene_snapshot()` until `session.map` reports the map (`devland.bsp`)
+before mutating or spawning anything. Running a DME write or a spawn during
+the load is unsafe.
 
 Either step on its own does nothing:
 
@@ -95,6 +110,7 @@ failure and does not mean the map is missing; check `session.map`.
 
 Session files live under
 `<game>\usermod\elements\sessions\*.dmx` by default, however
-user may have other folders. Do not guess a filename from the
-map name; list the folder or ask the user. If the user names a session,
-confirm the exact `.dmx` path before opening it.
+user may have other folders. `paths()` returns that folder and its most
+recent `.dmx` files. Do not guess a filename from the map name; list the
+folder or ask the user. If the user names a session, confirm the exact
+`.dmx` path before opening it.

@@ -1,5 +1,25 @@
 # Crash findings — SFM MCP bridge live testing
 
+## Fatal patterns (read before mutating)
+
+This is the preventive summary. The incident log below is evidence, not a
+procedure; do not reproduce the probes.
+
+| Pattern | Fatal because | Safe alternative |
+| --- | --- | --- |
+| Bare DME write (`SetValue`, `CreateElement`, `AddAttribute`, control write) | asserts the undo system (#3, #10, #12, #14) | use a dedicated tool, or hold one `vs.CUndoScopeGuard` around the whole mutation |
+| Channel creation onto a rig-driven attribute | dual-driver assert (#4) | key existing channels (`move`/`rotate`/`animate`) |
+| `log.RemoveKeys(t0, t1)` | assert (#6) | edit keys in the Graph Editor |
+| `sfmApp.SetTimelineMode(...)` | assert (#2) | change editor mode in the UI |
+| `mat_reloadtextures` / `mat_reloadallmaterials` | renderer access violation (#7) | `mat_reloadmaterial <relative path>` |
+| Typed overrides + `IMaterial.Refresh`/`ColorModulate`; runtime combo keys; many channels from one control | renderer AV/DEP (#8, #9, #11, #15) | `material_ops` / `tools/material_anim.py` patterns |
+| Selection + `GetPosition` on raw bone dags; `FindDag`/`GetDag` probes | ifm.dll access violation (#1) | `get_transform` (attribute reads) and the element tree |
+
+**Map load is a DME write.** `mapname` set without a guard is the same
+fatal class as #3/#10/#12. Use `attach_map` (guarded `mapname` + `map`
+command), then wait: a first-time map load can take tens of seconds before
+`session.map` is populated. Do not issue other mutations while it loads.
+
 ## Triage tool
 
 `tools/analyze_mdmp.py` (Python 3) extracts exception facts, faulting

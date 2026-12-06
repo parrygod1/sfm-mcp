@@ -13,6 +13,7 @@ session rebuild after an SFM crash.
 | `read_rot` / `read_pos`             | Read the logged pose at a frame                                     |
 | `audit_anim`                        | Health report: counts, alignment, first/last keys, capped samples   |
 | `animate_batch`                     | Write a whole multi-control plan in one call (2 transactions total) |
+| `scene_snapshot(detail="manifest")` | All controls + current local pose in one read (capped at 200)       |
 
 `anchors` format (comma = values, semicolon = anchors):
 
@@ -26,6 +27,12 @@ animate(op="value", name="JawD", anchors="0:0; 15:0.6; 45:0.6; 60:0")
 
 Single-frame keys use one anchor, e.g.
 `animate(op="rot", name="bip_head", anchors="12:0,20,0")`.
+
+To read a whole rig before keying, call `scene_snapshot(detail="manifest")`
+once: it returns every control with its current local position/orientation.
+`get_transform` is the single-control version; do not loop it over a rig.
+Results carry `state_id`; compare it to tell whether the scene changed
+instead of re-reading the pose.
 
 `ease`: `cosine` (default, smooth), `linear`, `hold` (stay at the previous
 anchor until the next). `relative=true` (default) composes the eased delta
