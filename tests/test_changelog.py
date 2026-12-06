@@ -80,6 +80,11 @@ class ChangelogTest(unittest.TestCase):
             path = os.path.join(REPO, ".github", "workflows", name)
             self.assertTrue(os.path.isfile(path), path)
         with open(os.path.join(REPO, ".github", "workflows",
+                               "tests.yml"), encoding="utf-8") as handle:
+            tests_workflow = handle.read()
+        self.assertIn("requirements.txt", tests_workflow,
+                      "CI must install requirements.txt before the tests")
+        with open(os.path.join(REPO, ".github", "workflows",
                                "release.yml"), encoding="utf-8") as handle:
             workflow = handle.read()
         for required in ("tags:", '"v*"', "VERSION", "package_workshop.py",
