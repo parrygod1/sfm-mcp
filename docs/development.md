@@ -99,43 +99,34 @@ artifact.
 it into `sfm_mcp/version.json`, and the bridge, MCP server and Config dialog
 read the version from there.
 
-The `Version` workflow bumps the version from the **first line of the pushed
-commit message**:
+The `Release` workflow is **manual only**: open **Actions -> Release ->
+Run workflow** on `master`. Pick the bump:
 
-| Commit starts with | Bump | Example |
+| Bump | Example | Notes |
 | --- | --- | --- |
-| `release: ...` | middle number | `0.7.9` -> `0.8.0` |
-| `fix: ...` | last number | `0.7.9` -> `0.7.10` |
-| `major: ...` | first number | `0.7.9` -> `1.0.0` |
+| `patch` | `0.7.9` -> `0.7.10` | bug fixes |
+| `minor` | `0.7.9` -> `0.8.0` | features |
+| `major` | `0.7.9` -> `1.0.0` | breaking changes |
+| `auto` (default) | reads the last commit subject | `patch:`, `minor:` or `major:` decides; anything else stops |
 
-Anything else (for example `chore:` or `docs:`) leaves the version alone.
-When a bump matches, the workflow:
+The optional `notes` input becomes the changelog bullet. Without it the
+workflow uses the message text after the prefix, or `Release <version>`.
 
-1. runs `dev/bump_version.py`, which writes `VERSION` and prepends a
-   `## <version> - <date>` section to `CHANGELOG.md` with the message text;
-2. commits `chore(release): v<version>` and pushes it;
-3. tags `v<version>` and pushes the tag;
-4. calls the `Release` workflow, which runs the tests, checks the tag against
-   `VERSION`, builds `artifacts/` with `tools/package_workshop.py`, zips
-   `sfm_mcp/` and `scripts/` into `sfm-mcp-<version>.zip`, and publishes a
-   GitHub release with the changelog section as its notes.
+The run installs dependencies, runs the tests, updates `VERSION`, prepends
+the `## <version> - <date>` section to `CHANGELOG.md`, commits
+`chore(release): v<version>`, tags `v<version>`, pushes both, builds
+`artifacts/`, zips `sfm_mcp/` and `scripts/` into `sfm-mcp-<version>.zip`,
+and creates the GitHub release with the changelog section as its notes.
 
-So a normal release is just:
+Nothing releases on push, and pushing a tag does not release either. A
+normal change is just:
 
 ```powershell
-git commit -m "fix: correct uninstall message"
+git commit -m "patch: correct uninstall message"
 git push
 ```
 
-A manual tag still works: pushing `v<version>` triggers the `Release`
-workflow directly. To publish an **existing** tag that never got a release
-(for example after a failed run), open **Actions -> Release -> Run workflow**
-and enter the tag, or re-push it:
-
-```powershell
-git push origin ":refs/tags/v0.7.9"   # delete
-git push origin "v0.7.9"              # re-push triggers Release
-```
+then run **Release** when you want to cut the version.
 
 The `Tests` workflow runs the suite on pushes to `master`/`main` and on pull
 requests.
@@ -181,8 +172,8 @@ patches SFM's native filter; the paste-list route needs no plugin.
 2. `execfile` the bridge in SFM (immediate) and/or restart the MCP server.
 3. Run the tests.
 4. Commit and push.
-5. Push. The version workflow bumps `VERSION`/`CHANGELOG.md` and releases
-   when the commit starts with `release:`, `fix:` or `major:`.
+5. Run **Actions -> Release -> Run workflow** when you want to cut the next
+   version.
 
 The bridge reads its config and writes its logs under
 `%LOCALAPPDATA%\SFM-MCP` in both the dev and Workshop setups. Set

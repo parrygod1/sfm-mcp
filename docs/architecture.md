@@ -81,7 +81,6 @@ workshop\scripts\sfm\mainmenu\SFM MCP\    menu entries
 | `VERSION` | any | Release version source (copied into the artifact's `version.json`) |
 | `CHANGELOG.md` | any | Release notes, one section per version |
 | `version.json` (generated) | any | Ship version, surfaced by bridge/Config |
-| `launch_sfm.cmd` | Windows | Launch SFM with a default session |
 
 `dev/` holds development-only material (crash notes, minidump analyzer) and
 is never packaged. Tests under `tests/` use synthetic folders only. Packaging

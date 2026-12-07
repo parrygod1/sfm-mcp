@@ -80,4 +80,3 @@ load both through the MCP server with `docs("agents")`.
 - [Cameras](docs/cameras.md)
 - [Sessions](docs/sessions.md)
 - [SFM autostart](docs/sfm-autostart.md)
-- [Token-cost analysis and optimization plan](docs/token-optimization.md)

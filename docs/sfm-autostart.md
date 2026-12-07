@@ -53,10 +53,7 @@ Options:
    -sfm_loadsession "<path to your session .dmx>"
    ```
 
-2. **`launch_sfm.cmd`** in this repo — double-click to launch with that
-   session. Refuses to run if SFM is already up; Steam must be running.
-
-3. **`launch_sfm` MCP tool** — same guarded launch through the toolset.
+2. **`launch_sfm` MCP tool** — guarded launch through the toolset.
    The agent asks for approval before calling it.
 
 `launch_sfm` can hit `WinError 740`; an elevated

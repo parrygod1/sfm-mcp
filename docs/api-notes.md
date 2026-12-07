@@ -34,14 +34,14 @@ write asserts SFM's undo system (Valve's own requirement in `vsUtils.noUndo()`).
 This includes throwaway probes such as creating an element via
 `vs.CreateElement` just to inspect its methods.
 
-| Path | Durable | Rendered | Safe |
-|---|---|---|---|
-| Key an existing channel's log (`log.SetKey`) | yes | yes | yes |
-| `dag.SetAbsPosition/Orientation` on rig-driven bones | no — rig re-derives it | one frame | yes |
-| `dag.SetAbsPosition` on non-rig dags (script roots, lights, props) | yes | yes | yes |
-| Control `valuePosition` / `valueOrientation` writes | data only | no | yes |
-| Command-layer `Move` / `Rotate` (even in record mode) | no-op headlessly | no | yes |
-| Channel creation onto rig-driven attributes | — | — | crashes SFM |
+| Path                                                               | Durable                | Rendered  | Safe        |
+| ------------------------------------------------------------------ | ---------------------- | --------- | ----------- |
+| Key an existing channel's log (`log.SetKey`)                       | yes                    | yes       | yes         |
+| `dag.SetAbsPosition/Orientation` on rig-driven bones               | no — rig re-derives it | one frame | yes         |
+| `dag.SetAbsPosition` on non-rig dags (script roots, lights, props) | yes                    | yes       | yes         |
+| Control `valuePosition` / `valueOrientation` writes                | data only              | no        | yes         |
+| Command-layer `Move` / `Rotate` (even in record mode)              | no-op headlessly       | no        | yes         |
+| Channel creation onto rig-driven attributes                        | —                      | —         | crashes SFM |
 
 Consequences in the tools:
 
@@ -112,5 +112,4 @@ Consequences in the tools:
 
 `SetTimelineMode` from the bridge and raw selection-based engine queries
 crashed SFM during probing. Full dump analysis and mitigation rules are in
-`dev/crash-forensics.md` (development-only). Credits for the workshop sources
-used to derive these idioms are in [`CREDITS.md`](../CREDITS.md).
+`dev/crash-forensics.md` (development-only).

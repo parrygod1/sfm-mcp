@@ -1,44 +1,33 @@
 name: Release
 
 on:
-  push:
-    tags:
-      - "v*"
-  workflow_call:
-    inputs:
-      tag:
-        description: "Tag to release (e.g. v0.8.0)"
-        required: true
-        type: string
   workflow_dispatch:
     inputs:
-      tag:
-        description: "Existing tag to release (e.g. v0.8.0)"
-        required: true
-        type: string
+      bump:
+        description: "Version bump (auto reads the last commit's patch:/minor:/major: prefix)"
+        type: choice
+        options: [auto, patch, minor, major]
+        default: auto
+      notes:
+        description: "Changelog note (optional)"
+        required: false
+        default: ""
 
 permissions:
   contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 jobs:
   release:
     runs-on: windows-latest
     steps:
-      - name: Resolve the release tag
-        id: tag
-        shell: pwsh
-        env:
-          INPUT_TAG: ${{ inputs.tag }}
-        run: |
-          $tag = if ($env:INPUT_TAG) { $env:INPUT_TAG } else { "${{ github.ref_name }}" }
-          if (-not $tag) { throw "No release tag resolved." }
-          Write-Host "Release tag: $tag"
-          "value=$tag" >> $env:GITHUB_OUTPUT
-
-      - name: Checkout the tagged commit
+      - name: Checkout
         uses: actions/checkout@v4
         with:
-          ref: ${{ steps.tag.outputs.value }}
+          fetch-depth: 0
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -51,17 +40,50 @@ jobs:
       - name: Run tests
         run: python -m unittest discover tests
 
-      - name: Check the tag matches VERSION
+      - name: Compute the next version
+        id: bump
         shell: pwsh
         env:
-          RELEASE_TAG: ${{ steps.tag.outputs.value }}
+          BUMP: ${{ inputs.bump }}
+          NOTES: ${{ inputs.notes }}
         run: |
-          $version = (Get-Content VERSION -Raw).Trim()
-          $tag = "$env:RELEASE_TAG".TrimStart("v")
-          if ($tag -ne $version) {
-            throw "Tag '$tag' does not match VERSION '$version'."
+          $subject = (git log -1 --pretty=%s).Trim()
+          $argv = @("dev/bump_version.py", "--dry-run", "--bump", $env:BUMP,
+                    "--message", $subject)
+          if ($env:NOTES) { $argv += @("--notes", $env:NOTES) }
+          $raw = python @argv
+          $new = "$raw".Trim()
+          if (-not $new) {
+            throw "Nothing to release: use a 'patch:', 'minor:' or 'major:' commit subject, or pick a bump."
           }
-          Write-Host "Releasing $version"
+          $tag = "v$new"
+          if (git rev-parse -q --verify "refs/tags/$tag" *> $null) {
+            throw "Tag $tag already exists."
+          }
+          Write-Host "Next version: $new ($tag)"
+          "version=$new" >> $env:GITHUB_OUTPUT
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          exit 0
+
+      - name: Bump, commit and tag
+        shell: pwsh
+        env:
+          BUMP: ${{ inputs.bump }}
+          NOTES: ${{ inputs.notes }}
+          TAG: ${{ steps.bump.outputs.tag }}
+        run: |
+          $subject = (git log -1 --pretty=%s).Trim()
+          $argv = @("dev/bump_version.py", "--bump", $env:BUMP,
+                    "--message", $subject)
+          if ($env:NOTES) { $argv += @("--notes", $env:NOTES) }
+          python @argv
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add VERSION CHANGELOG.md
+          git commit -m "chore(release): $env:TAG"
+          git tag -a "$env:TAG" -m "SFM MCP $env:TAG"
+          git push origin "HEAD:${{ github.ref_name }}"
+          git push origin "$env:TAG"
 
       - name: Build the Workshop payload
         run: python tools/package_workshop.py
@@ -87,14 +109,10 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ steps.tag.outputs.value }}
+          RELEASE_TAG: ${{ steps.bump.outputs.tag }}
         run: |
           $version = (Get-Content VERSION -Raw).Trim()
           $archive = "sfm-mcp-$version.zip"
-          if (gh release view "$env:RELEASE_TAG" 2>$null) {
-            Write-Host "Release $env:RELEASE_TAG already exists; leaving it alone."
-            exit 0
-          }
           gh release create "$env:RELEASE_TAG" $archive `
             --title "SFM MCP $env:RELEASE_TAG" `
             --notes-file release-notes.md `

@@ -76,9 +76,12 @@ class ChangelogTest(unittest.TestCase):
                         "changelog section for %s is empty" % version)
 
     def test_workflows_exist(self):
-        for name in ("tests.yml", "release.yml", "version.yml"):
+        for name in ("tests.yml", "release.yml"):
             path = os.path.join(REPO, ".github", "workflows", name)
             self.assertTrue(os.path.isfile(path), path)
+        self.assertFalse(os.path.exists(os.path.join(
+            REPO, ".github", "workflows", "version.yml")),
+            "releases are manual; there is no push-triggered version workflow")
         with open(os.path.join(REPO, ".github", "workflows",
                                "tests.yml"), encoding="utf-8") as handle:
             tests_workflow = handle.read()
@@ -87,24 +90,15 @@ class ChangelogTest(unittest.TestCase):
         with open(os.path.join(REPO, ".github", "workflows",
                                "release.yml"), encoding="utf-8") as handle:
             workflow = handle.read()
-        for required in ("tags:", '"v*"', "VERSION", "package_workshop.py",
-                         "sfm-mcp-$version.zip", "gh release create",
-                         "workflow_dispatch", "inputs.tag"):
+        for required in ("workflow_dispatch", "inputs.bump", "bump_version.py",
+                         "chore(release):", "git tag", "git push origin",
+                         "sfm-mcp-$version.zip", "gh release create"):
             self.assertIn(required, workflow)
         self.assertTrue(re.search(r"Compress-Archive", workflow))
-        # A called workflow keeps the caller's github context, so
-        # github.event_name is "push" there; inputs.tag must win.
+        # Manual only: no push/tag triggers and no reusable entry point.
+        self.assertNotIn("push:", workflow)
+        self.assertNotIn("workflow_call", workflow)
         self.assertNotIn("event_name", workflow)
-        with open(os.path.join(REPO, ".github", "workflows",
-                               "version.yml"), encoding="utf-8") as handle:
-            version_workflow = handle.read()
-        for required in ("bump_version.py", "chore(release):",
-                         "git tag", "git push origin", "release.yml",
-                         "exit 0"):
-            self.assertIn(required, version_workflow)
-        # git rev-parse exits 1 when the tag is missing; the step must not
-        # end on that stale code (pwsh propagates $LASTEXITCODE).
-        self.assertIn("*> $null", version_workflow)
 
 
 if __name__ == "__main__":

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Tests for dev/bump_version.py (commit-message version bumps).
+"""Tests for dev/bump_version.py (manual release version bumps).
 
     py -3 -m unittest tests.test_version_bump -v
 """
@@ -54,12 +54,17 @@ class BumpVersionTest(unittest.TestCase):
         with open(self.version_file, "w", encoding="utf-8", newline="") as handle:
             handle.write(version)
 
-    def _run(self, message, dry_run=False):
+    def _run(self, message="", bump=None, notes=None, dry_run=False):
         stdout = io.StringIO()
-        argv = ["--message", message,
-                "--version-file", self.version_file,
+        argv = ["--version-file", self.version_file,
                 "--changelog", self.changelog,
                 "--date", "2026-12-07"]
+        if bump:
+            argv += ["--bump", bump]
+        if message:
+            argv += ["--message", message]
+        if notes:
+            argv += ["--notes", notes]
         if dry_run:
             argv.append("--dry-run")
         with contextlib.redirect_stdout(stdout):
@@ -67,21 +72,21 @@ class BumpVersionTest(unittest.TestCase):
         return code, stdout.getvalue().strip()
 
     def test_prefixes_map_to_components(self):
-        self.assertEqual(self.tool.parse("release: add thing"),
-                         ("minor", "add thing"))
-        self.assertEqual(self.tool.parse("fix: repair thing"),
-                         ("patch", "repair thing"))
         self.assertEqual(self.tool.parse("major: break thing"),
                          ("major", "break thing"))
-        self.assertEqual(self.tool.parse("Release: caps"), ("minor", "caps"))
+        self.assertEqual(self.tool.parse("minor: add thing"),
+                         ("minor", "add thing"))
+        self.assertEqual(self.tool.parse("patch: fix thing"),
+                         ("patch", "fix thing"))
+        self.assertEqual(self.tool.parse("Patch: caps"), ("patch", "caps"))
 
-    def test_other_prefixes_are_ignored(self):
-        for message in ("chore: tidy", "docs: note", "release:",   # no text
-                        "fix:", "", "feature: x"):
+    def test_old_and_other_prefixes_are_ignored(self):
+        for message in ("release: x", "fix: y", "chore: tidy", "docs: note",
+                        "patch:", "", "feature: x"):
             self.assertIsNone(self.tool.parse(message), message)
 
     def test_only_the_first_line_is_used(self):
-        self.assertEqual(self.tool.parse("fix: one\n\nlong body"),
+        self.assertEqual(self.tool.parse("patch: one\n\nlong body"),
                          ("patch", "one"))
 
     def test_next_version_resets_lower_components(self):
@@ -91,16 +96,16 @@ class BumpVersionTest(unittest.TestCase):
         self.assertEqual(self.tool.next_version("1.2.3", "minor"), "1.3.0")
 
     def test_dry_run_writes_nothing(self):
-        code, output = self._run("release: add thing", dry_run=True)
+        code, output = self._run("patch: fix x", dry_run=True)
         self.assertEqual(code, 0)
-        self.assertEqual(output, "0.8.0")
+        self.assertEqual(output, "0.7.10")
         with open(self.version_file, encoding="utf-8") as handle:
             self.assertEqual(handle.read(), "0.7.9")
         with open(self.changelog, encoding="utf-8") as handle:
             self.assertEqual(handle.read(), SAMPLE_CHANGELOG)
 
-    def test_apply_updates_version_and_prepends_changelog(self):
-        code, output = self._run("fix: repair uninstall message")
+    def test_auto_uses_the_prefixed_message(self):
+        code, output = self._run("patch: repair uninstall message")
         self.assertEqual(code, 0)
         self.assertEqual(output, "0.7.10")
         with open(self.version_file, encoding="utf-8") as handle:
@@ -113,12 +118,28 @@ class BumpVersionTest(unittest.TestCase):
         self.assertLess(text.index("## 0.7.10"), text.index("## 0.7.9"))
         self.assertLess(text.index("## [Unreleased]"), text.index("## 0.7.10"))
 
-    def test_no_prefix_changes_nothing(self):
+    def test_auto_without_prefix_changes_nothing(self):
         code, output = self._run("chore: tidy")
         self.assertEqual(code, 0)
         self.assertEqual(output, "")
         with open(self.version_file, encoding="utf-8") as handle:
             self.assertEqual(handle.read(), "0.7.9")
+
+    def test_explicit_bump_ignores_the_message_prefix(self):
+        code, output = self._run("chore: tidy", bump="minor")
+        self.assertEqual(code, 0)
+        self.assertEqual(output, "0.8.0")
+        with open(self.version_file, encoding="utf-8") as handle:
+            self.assertEqual(handle.read(), "0.8.0")
+        with open(self.changelog, encoding="utf-8") as handle:
+            text = handle.read()
+        self.assertIn("## 0.8.0 - 2026-12-07", text)
+        self.assertIn("- Release 0.8.0", text)
+
+    def test_notes_override_the_changelog_line(self):
+        self._run("chore: tidy", bump="patch", notes="Hand-written note")
+        with open(self.changelog, encoding="utf-8") as handle:
+            self.assertIn("- Hand-written note", handle.read())
 
     def test_preserves_unreleased_notes(self):
         text = ("# Changelog\n\n## [Unreleased]\n\n- pending item\n\n"
@@ -137,7 +158,7 @@ class BumpVersionTest(unittest.TestCase):
         with open(self.changelog, "w", encoding="utf-8") as handle:
             handle.write("# Changelog\n\n## 0.7.9 - 2026-12-06\n")
         with self.assertRaises(SystemExit) as raised:
-            self._run("fix: x")
+            self._run("patch: x")
         self.assertIn("Unreleased", str(raised.exception))
 
     def test_repository_version_is_parseable(self):

@@ -1,20 +1,23 @@
 #!/usr/bin/env python3
-"""Bump VERSION and prepend a CHANGELOG entry from a commit message.
+"""Bump VERSION and prepend a CHANGELOG entry.
 
-The first line of the commit message decides the bump:
+The bump comes from ``--bump`` or from a commit-message prefix:
 
-    release: add workshop upload helper   0.7.9 -> 0.8.0   (middle number)
-    fix: uninstall message                 0.7.9 -> 0.7.10  (last number)
-    major: drop Python 3.9                 0.7.9 -> 1.0.0   (first number)
+    major: drop Python 3.9     0.7.9 -> 1.0.0
+    minor: add upload helper   0.7.9 -> 0.8.0
+    patch: correct message     0.7.9 -> 0.7.10
 
-Lower numbers reset to zero. Any other prefix is ignored.
+With ``--bump auto`` (the default) only a prefixed message bumps; anything
+else prints nothing and writes nothing, so the release workflow can stop.
+With an explicit ``--bump patch|minor|major`` the message text is used for
+the changelog when it has a prefix, otherwise ``--notes`` or a generated
+line is used.
 
-    py -3 dev/bump_version.py --message "fix: correct message"
-    py -3 dev/bump_version.py --message "release: new feature" --dry-run
+    py -3 dev/bump_version.py --message "patch: fix x"
+    py -3 dev/bump_version.py --bump minor --notes "New features"
+    py -3 dev/bump_version.py --bump patch --dry-run
 
-``--dry-run`` prints the new version and writes nothing. When the message
-does not match, nothing is printed and nothing is written, so the release
-workflow can tell the two cases apart.
+``--dry-run`` prints the new version and writes nothing.
 """
 
 import argparse
@@ -27,14 +30,9 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 VERSION_FILE = os.path.join(REPO, "VERSION")
 CHANGELOG = os.path.join(REPO, "CHANGELOG.md")
 
-PREFIXES = (
-    ("major", "major"),
-    ("release", "minor"),
-    ("fix", "patch"),
-)
+KINDS = ("major", "minor", "patch")
 SECTIONS = {"major": "Changed", "minor": "Changed", "patch": "Fixed"}
-SUBJECT = re.compile(r"^(%s):\s*(.+)$" % "|".join(
-    name for name, _kind in PREFIXES), re.IGNORECASE)
+SUBJECT = re.compile(r"^(major|minor|patch):\s*(.+)$", re.IGNORECASE)
 
 
 def parse(message):
@@ -43,11 +41,10 @@ def parse(message):
     match = SUBJECT.match(first)
     if not match:
         return None
-    kind = dict(PREFIXES)[match.group(1).lower()]
     text = match.group(2).strip()
     if not text:
         return None
-    return kind, text
+    return match.group(1).lower(), text
 
 
 def next_version(version, kind):
@@ -83,9 +80,13 @@ def read_version(path):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(
-        description="Bump VERSION and CHANGELOG.md from a commit message.")
-    parser.add_argument("--message", required=True,
-                        help="commit message (only the first line is used)")
+        description="Bump VERSION and CHANGELOG.md.")
+    parser.add_argument("--bump", choices=("auto",) + KINDS, default="auto",
+                        help="version part to bump (default: auto)")
+    parser.add_argument("--message", default="",
+                        help="commit subject, read for 'auto' and the note")
+    parser.add_argument("--notes", default="",
+                        help="changelog note; overrides the message text")
     parser.add_argument("--dry-run", action="store_true",
                         help="print the new version without writing")
     parser.add_argument("--date", default=datetime.date.today().isoformat(),
@@ -95,11 +96,17 @@ def main(argv=None):
     args = parser.parse_args(argv)
 
     parsed = parse(args.message)
-    if not parsed:
-        return 0
-    kind, text = parsed
+    if args.bump == "auto":
+        if not parsed:
+            return 0
+        kind = parsed[0]
+    else:
+        kind = args.bump
 
     version = next_version(read_version(args.version_file), kind)
+    text = (args.notes.strip() or (parsed[1] if parsed else "")
+            or "Release " + version)
+
     if args.dry_run:
         sys.stdout.write(version + "\n")
         return 0

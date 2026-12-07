@@ -19,5 +19,5 @@ MCP_HOME = r"D:\Work\programming\sfm-mcp"
 SFM_GAME_DIR = r"D:\Games\Steam\steamapps\common\SourceFilmmaker\game"
 SFM_EXE = SFM_GAME_DIR + r"\sfm.exe"
 
-# Session auto-loaded by the launch_sfm tool / launch_sfm.cmd.
+# Session auto-loaded by the launch_sfm tool.
 DEFAULT_SESSION = r"D:\Games\Steam\steamapps\common\SourceFilmmaker\game\usermod\elements\sessions\testasdf.dmx"
