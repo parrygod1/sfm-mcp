@@ -195,7 +195,7 @@ Full details are in [Sessions](docs/sessions.md).
 ## Tool choice map
 
 | Goal                         | Tool                                                                       |
-| ---------------------------- | -------------------------------------------------------------------------- | ----- | ------------------------------------------------------------------------------------ |
+| ---------------------------- | -------------------------------------------------------------------------- |
 | One-call overview            | `scene_snapshot`, `batch_call` (read-only ops in one round trip)           |
 | Controls + current pose      | `scene_snapshot(detail="manifest")` (names and local poses, one call)      |
 | Tool documentation           | `help(topic)`; `docs(topic)` for AGENTS.md, skills and reference docs      |
@@ -207,7 +207,7 @@ Full details are in [Sessions](docs/sessions.md).
 | Find animation sets and DAGs | `scene_snapshot()`, `list_dags(filter=..., limit=...)`, `find_dag`         |
 | Read current local transform | `get_transform`, or `scene_snapshot(detail="manifest")` for many controls  |
 | Key a single pose            | `move`, `rotate`, or `animate(op=..., anchors="frame:...")`                |
-| Key over time                | `animate(op="rot"                                                          | "pos" | "value", anchors=...)`, `animate_batch`(add`verify=true` to sample in the same call) |
+| Key over time                | `animate(op="rot" \| "pos" \| "value", anchors=...)`, `animate_batch` (add `verify=true` to sample in the same call) |
 | Read a logged pose           | `read_pos`, `read_rot`                                                     |
 | Check log health             | `audit_anim`                                                               |
 | Face flexes                  | `set_flex`, `get_flex`                                                     |

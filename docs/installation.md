@@ -1,8 +1,5 @@
 # Installation
 
-SFM MCP is installed from the Steam Workshop. There is no repository
-installer: the addon is the runtime, and Steam keeps it up to date.
-
 ## Prerequisites
 
 - Source Filmmaker (Steam).
@@ -28,28 +25,28 @@ installer: the addon is the runtime, and Steam keeps it up to date.
 
 ## What gets downloaded
 
-| Source | Content |
-|---|---|
+| Source         | Content                                                                                                                              |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
 | Steam Workshop | The SFM MCP addon: bridge, MCP server, `tools/`, docs, agent files, menu scripts, autoinit entry, `requirements.txt`, `version.json` |
-| Steam Workshop | Autoinit Manager (one-time) |
-| PyPI | `mcp` and its dependencies, into the per-user venv (one-time) |
+| Steam Workshop | Autoinit Manager (one-time)                                                                                                          |
+| PyPI           | `mcp` and its dependencies, into the per-user venv (one-time)                                                                        |
 
 ## What gets written where
 
 The game folder stays Steam-owned; the installer writes nothing there.
 
-| Path | Owner | Content |
-|---|---|---|
-| `game\workshop\sfm_mcp\` | Steam | Runtime code, tools, docs, `agent/` |
-| `game\workshop\scripts\sfm\autoinit\sfm_mcp.py` | Steam | Startup entry executed by Autoinit Manager |
-| `game\workshop\scripts\sfm\mainmenu\SFM MCP\` | Steam | Install / Repair / Uninstall / Config |
-| `%LOCALAPPDATA%\SFM-MCP\venv\` | installer | Python 3 environment |
-| `%LOCALAPPDATA%\SFM-MCP\bin\launcher.py` | installer | Stable MCP entry point |
-| `%LOCALAPPDATA%\SFM-MCP\config.py` | installer | SFM paths, default session |
-| `%LOCALAPPDATA%\SFM-MCP\bridge_config.json` | installer | Port and autoinit flag |
-| `%LOCALAPPDATA%\SFM-MCP\install.json` | installer | Installed version and paths |
-| `%LOCALAPPDATA%\SFM-MCP\mcp-connection.json` | installer | Client snippet |
-| `%LOCALAPPDATA%\SFM-MCP\logs\` | runtime | Bridge, autorun, usage and install logs |
+| Path                                            | Owner     | Content                                    |
+| ----------------------------------------------- | --------- | ------------------------------------------ |
+| `game\workshop\sfm_mcp\`                        | Steam     | Runtime code, tools, docs, `agent/`        |
+| `game\workshop\scripts\sfm\autoinit\sfm_mcp.py` | Steam     | Startup entry executed by Autoinit Manager |
+| `game\workshop\scripts\sfm\mainmenu\SFM MCP\`   | Steam     | Install / Repair / Uninstall / Config      |
+| `%LOCALAPPDATA%\SFM-MCP\venv\`                  | installer | Python 3 environment                       |
+| `%LOCALAPPDATA%\SFM-MCP\bin\launcher.py`        | installer | Stable MCP entry point                     |
+| `%LOCALAPPDATA%\SFM-MCP\config.py`              | installer | SFM paths, default session                 |
+| `%LOCALAPPDATA%\SFM-MCP\bridge_config.json`     | installer | Port and autoinit flag                     |
+| `%LOCALAPPDATA%\SFM-MCP\install.json`           | installer | Installed version and paths                |
+| `%LOCALAPPDATA%\SFM-MCP\mcp-connection.json`    | installer | Client snippet                             |
+| `%LOCALAPPDATA%\SFM-MCP\logs\`                  | runtime   | Bridge, autorun, usage and install logs    |
 
 The MCP server reads `config.py` at startup and exposes the machine paths
 through the `paths()` tool, which works even when SFM is closed:
@@ -81,8 +78,7 @@ These are three different things:
   restart SFM, and run Repair. If the addon is present but the venv,
   config or connection was removed, Repair recreates them without touching
   the addon.
-- **Uninstall (menu):** always disables autostart; there is no prompt to keep
-  it enabled. The addon and settings stay unless you accept the follow-up
+- **Uninstall:** The addon and settings stay unless you accept the follow-up
   offer to delete the local settings and venv. Close your IDE or agent that
   is using SFM MCP first: if the MCP server is still running (or the IDE
   relaunches it), the venv cannot be deleted. Uninstall then stops the MCP
@@ -93,13 +89,13 @@ There is no file to clean up in the game folder after unsubscribing.
 
 ## Troubleshooting
 
-| Symptom | Check |
-|---|---|
-| No `Scripts > SFM MCP` menu | The addon is not mounted: subscribe, restart SFM |
-| Bridge not reachable | `Scripts > SFM MCP > Config` shows Running/Stopped; click Run |
-| Autostart does not happen | Autoinit Manager missing or disabled in its own UI |
-| Client cannot start the server | Python 3.10+ missing, or the venv was deleted; run Repair |
-| Wrong port | Config dialog, then Restart; client snippet needs no port |
+| Symptom                        | Check                                                         |
+| ------------------------------ | ------------------------------------------------------------- |
+| No `Scripts > SFM MCP` menu    | The addon is not mounted: subscribe, restart SFM              |
+| Bridge not reachable           | `Scripts > SFM MCP > Config` shows Running/Stopped; click Run |
+| Autostart does not happen      | Autoinit Manager missing or disabled in its own UI            |
+| Client cannot start the server | Python 3.10+ missing, or the venv was deleted; run Repair     |
+| Wrong port                     | Config dialog, then Restart; client snippet needs no port     |
 
 The bridge is **not** an MCP server; see the protocol section in
 [AGENTS.md](../AGENTS.md). Do not point an MCP client at the bridge port.

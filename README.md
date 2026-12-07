@@ -1,27 +1,28 @@
 # SFM MCP
 
 A Model Context Protocol server that lets an AI agent interact
-with **Source Filmmaker** through a small bridge running inside SFM's
+with **Source Filmmaker** through a bridge running inside SFM's
 Python 2.7. The MCP server itself is a separate Python 3 process.
 
-## Install (Steam Workshop)
+## Requirements
+
+- Python 3.10
+- [**Autoinit Manager**](https://steamcommunity.com/sharedfiles/filedetails/?id=3400621327) for automatic startup.
+
+## Install
 
 SFM MCP is distributed through the Steam Workshop. The addon stays in
 `game\workshop\sfm_mcp` so Steam updates reach the running code.
 
-1. Subscribe to **SFM MCP** and **Autoinit Manager** on the Steam Workshop.
+1. Subscribe to [**SFM MCP**](https://steamcommunity.com/sharedfiles/filedetails/?id=3851897296) on the Steam Workshop. Alternatively, download the release from the github repo and drop it in `/usermod`.
 2. Restart Source Filmmaker.
-3. Run `Scripts > SFM MCP > Install`.
-   - Requires Python 3.10 or newer (the MCP server runs outside SFM).
-   - Creates a per-user Python environment and the client connection file.
+3. Run `Scripts > SFM MCP > Install`. It will create a per-user Python environment and the client connection file.
 4. Paste the connection snippet into your MCP client.
 
-The addon starts the bridge automatically on later launches. Settings and
+With Autoinit Manager, the addon starts the bridge
+automatically on later launches. Settings and
 logs live in `%LOCALAPPDATA%\SFM-MCP`; nothing is written into the game
 folder. See [installation](docs/installation.md).
-
-Development from this repository is separate; see
-[development](docs/development.md).
 
 ## Basic use
 
@@ -62,7 +63,7 @@ load both through the MCP server with `docs("agents")`.
 
 ## Known limitations
 
-- When there is no element in the scene and a model needs to be added, the agent will have to bootstrap one by spawning a light first.
+- When there is no element in the scene and a model needs to be added, the agent will have to bootstrap the scene by spawning a light first.
 - Some script executions can cause SFM to crash. The `sfm-fatal-patterns` skill lists the fatal classes and safe alternatives.
 - Some functionalities from the animation set editor are not available since they are not exposed in python
 
